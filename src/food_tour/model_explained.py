@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .chains import REFERENCE_COUNT
+from .multi_food import food_color
 from .ranking import (
     FOOD_REVIEW_VOLUME_WEIGHT,
     OVERALL_REVIEW_VOLUME_WEIGHT,
@@ -296,7 +297,8 @@ def breakdown_html(breakdown: list[dict[str, Any]], food: str) -> str:
             f"{escape(label.lower())} {parts[key]:.1f}" for key, label, _ in SEGMENTS
         )
         food_tag = (
-            f'<span class="mx-bar-food">{escape(item["food"])}</span>'
+            f'<span class="mx-bar-food" style="background: {food_color(item["food"])}">'
+            f'{escape(item["food"])}</span>'
             if multi_food and item.get("food")
             else ""
         )

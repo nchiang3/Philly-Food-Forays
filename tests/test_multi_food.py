@@ -5,7 +5,15 @@ import unittest
 from src.food_tour.chains import row_chain_key
 from src.food_tour.export import build_tour_plan, plan_text
 from src.food_tour.model_explained import breakdown_html, ranking_terms_html
+from src.food_tour.food_matching import FOOD_ALIASES
 from src.food_tour.multi_food import (
+    FOOD_COLORS,
+    MULTI_FOOD_COLOR,
+    food_color,
+    rgb,
+    serves_several,
+    stop_color,
+    stop_foods,
     FOOD_COLUMN,
     OTHER_FOODS_COLUMN,
     coverage_message,
@@ -209,6 +217,19 @@ class ExportMultiFoodTests(unittest.TestCase):
         self.assertEqual([stop.food for stop in plan.stops], ["Hoagie", "Water Ice"])
         self.assertIn("Food: Water Ice.", plan_text(plan))
 
+    def test_stop_serving_several_foods_says_so(self) -> None:
+        rows = [
+            scored("a", "Hoagie", 50, 0.9, also="Water Ice"),
+            scored("d", "Water Ice", 40, 0.9),
+        ]
+        plan = build_tour_plan(
+            rows, [], {"a": 1, "d": 1}, {"Hoagie": 3, "Water Ice": 2},
+            "Hoagie and Water Ice", {}, None,
+        )
+        self.assertIn(
+            "Foods: Hoagie and Water Ice (serves 2 of your foods).", plan_text(plan)
+        )
+
     def test_single_food_plan_is_unchanged(self) -> None:
         rows = [scored("a", "Hoagie", 50, 0.9)]
         plan = build_tour_plan(rows, [], {"a": 1}, 3, "Hoagie", {}, None)
@@ -229,7 +250,7 @@ class ModelExplainedMultiFoodTests(unittest.TestCase):
             {"name": "A", "score": 55.0, "parts": parts, "food": "Hoagie"},
             {"name": "D", "score": 55.0, "parts": parts, "food": "Water Ice"},
         ]
-        self.assertIn('class="mx-bar-food">Water Ice<', breakdown_html(items, "x"))
+        self.assertIn('style="background: #B0346A">Water Ice<', breakdown_html(items, "x"))
         self.assertNotIn("mx-bar-food", breakdown_html(items[:1], "x"))
 
 
@@ -246,6 +267,39 @@ class ReviewsByFoodTests(unittest.TestCase):
         self.assertEqual(found["Hoagie"]["a"][0]["snippet"], "The hoagie was huge.")
         self.assertEqual(found["Water Ice"]["a"][0]["snippet"], "Water ice was sweet.")
         self.assertEqual(len(found["Water Ice"]["d"]), 1)
+
+
+class StopColorTests(unittest.TestCase):
+    def test_every_food_has_its_own_readable_color(self) -> None:
+        self.assertEqual(set(FOOD_COLORS), set(FOOD_ALIASES))
+        colors = list(FOOD_COLORS.values()) + [MULTI_FOOD_COLOR]
+        self.assertEqual(len(set(colors)), len(colors))
+
+        def luminance(hex_color):
+            channels = [value / 255 for value in rgb(hex_color)]
+            linear = [
+                c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+                for c in channels
+            ]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+        for color in colors:
+            # White text on the color meets WCAG AA (4.5:1).
+            self.assertGreaterEqual(1.05 / (luminance(color) + 0.05), 4.5, color)
+
+    def test_example_colors(self) -> None:
+        self.assertEqual(rgb(food_color("Philly Cheesesteak")), [44, 98, 155])
+        self.assertEqual(food_color("Tomato Pie"), "#6B3FA0")
+
+    def test_stop_serving_several_foods_gets_the_shared_color(self) -> None:
+        single = {**stop("a", "Hoagie"), OTHER_FOODS_COLUMN: ""}
+        several = {**stop("b", "Hoagie"), OTHER_FOODS_COLUMN: "Tomato Pie, Water Ice"}
+        self.assertEqual(stop_foods(single), ["Hoagie"])
+        self.assertFalse(serves_several(single))
+        self.assertEqual(stop_color(single), FOOD_COLORS["Hoagie"])
+        self.assertEqual(stop_foods(several), ["Hoagie", "Tomato Pie", "Water Ice"])
+        self.assertTrue(serves_several(several))
+        self.assertEqual(stop_color(several), MULTI_FOOD_COLOR)
 
 
 if __name__ == "__main__":

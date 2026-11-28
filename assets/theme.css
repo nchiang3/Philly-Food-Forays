@@ -182,10 +182,76 @@
 }
 
 /* Which food a stop is for, on tours of several foods */
+/* Food pills take the food's own color inline; white text passes 4.5:1
+   on every food color. */
 .tour-row-food,
 .mx-bar-food {
-    color: #2c4f75;
-    background: #e6eef7;
+    color: #fff;
+    background: #5a5a5a;
+}
+
+/* A stop that serves several of the chosen foods: charcoal with a gold ring. */
+.tour-row-several {
+    color: #fff;
+    background: #3a3335;
+    box-shadow: 0 0 0 2px #e0a526;
+}
+
+.tour-row-num-several {
+    box-shadow: 0 0 0 2px #fff, 0 0 0 4px #e0a526;
+}
+
+.food-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1rem;
+    margin: 0.25rem 0 0.5rem;
+    color: #302021;
+    font-size: 0.85rem;
+}
+
+.food-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.food-legend-dot {
+    flex: none;
+    width: 0.9rem;
+    height: 0.9rem;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.food-legend-several {
+    border-color: #e0a526;
+}
+
+.map-stop-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.map-stop-list li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    margin: 0 0 0.6rem;
+    color: #302021;
+    line-height: 1.3;
+}
+
+.map-stop-list small {
+    color: #6b5554;
+}
+
+.stop-food-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
 }
 
 .mx-bar-food {

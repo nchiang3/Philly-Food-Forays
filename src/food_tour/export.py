@@ -19,7 +19,7 @@ from xml.sax.saxutils import escape as xml_escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .hours import WEEKDAYS, format_clock, format_day_hours
-from .multi_food import FOOD_COLUMN, foods_label
+from .multi_food import FOOD_COLUMN, foods_label, stop_foods
 from .route import CUMULATIVE_COLUMN, LEG_COLUMN, WALK_MINUTES_COLUMN
 from .stop_details import (
     full_address,
@@ -53,6 +53,7 @@ class PlanStop:
     notes: list[str]
     reasons: list[str]
     food: str | None = None  # Set on tours of several foods.
+    other_foods: tuple[str, ...] = ()  # Other chosen foods this stop serves.
 
     @property
     def arrive(self) -> str | None:
@@ -243,6 +244,7 @@ def _plan_stop(
             start_label,
         ),
         food=row.get(FOOD_COLUMN) if multi_food else None,
+        other_foods=tuple(stop_foods(row)[1:]) if multi_food else (),
     )
 
 
@@ -263,7 +265,12 @@ def _walk_line(stop: PlanStop) -> str | None:
 
 
 def _food_line(stop: PlanStop) -> str | None:
-    return f"Food: {stop.food}." if stop.food else None
+    if not stop.food:
+        return None
+    if not stop.other_foods:
+        return f"Food: {stop.food}."
+    foods = foods_label([stop.food, *stop.other_foods])
+    return f"Foods: {foods} (serves {1 + len(stop.other_foods)} of your foods)."
 
 
 def _time_line(stop: PlanStop, plan: TourPlan) -> str | None:
