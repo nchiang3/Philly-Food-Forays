@@ -87,6 +87,16 @@ class PlannedVisitsTests(unittest.TestCase):
             ],
         )
 
+    def test_waits_count_the_walk_from_the_route(self) -> None:
+        # The route says it's a 10-minute walk to the second stop.
+        rows = [
+            stop("First", "10:0-22:0", **{"walk from previous": 0.0, "walking minutes": 0}),
+            stop("Second", "12:50-22:0", **{"walk from previous": 0.4, "walking minutes": 10}),
+        ]
+        visits = planned_visits(rows, "Monday", time(12, 0), time(17, 0), 30)
+        # Done at 12:30, there at 12:40, opens at 12:50.
+        self.assertEqual(visits, [PlannedVisit(720, 1320, 0), PlannedVisit(770, 1320, 10)])
+
     def test_unreachable_stop_is_none(self) -> None:
         visits = planned_visits(
             [stop("Evening", "18:0-22:0")], "Monday", time(12, 0), time(17, 0), 45

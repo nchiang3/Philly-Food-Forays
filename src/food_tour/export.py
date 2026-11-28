@@ -21,6 +21,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from .hours import WEEKDAYS, format_clock, format_day_hours
 from .multi_food import FOOD_COLUMN, foods_label, stop_foods
 from .route import CUMULATIVE_COLUMN, LEG_COLUMN, WALK_MINUTES_COLUMN
+from .schedule import DEFAULT_MINUTES_PER_STOP, leg_walk_minutes
 from .stop_details import (
     full_address,
     google_maps_place_url,
@@ -99,7 +100,7 @@ def build_tour_plan(
     route_start_label: str = "",
     directions_urls: list[str] | None = None,
     start_time: time = time(12, 0),
-    minutes_per_stop: int = 45,
+    minutes_per_stop: int = DEFAULT_MINUTES_PER_STOP,
     visit_date: date | None = None,
 ) -> TourPlan:
     """Gather the plan shown on the Stop details step into one object.
@@ -156,7 +157,8 @@ def build_tour_plan(
     if planned_window is not None:
         summary.append(
             f"{weekday}, {format_clock(_minutes(window_start))} to "
-            f"{format_clock(_minutes(window_end))}, about {stay} minutes per stop."
+            f"{format_clock(_minutes(window_end))}, {stay} minutes at each stop "
+            "plus the walk to the next."
         )
     else:
         summary.append(
@@ -197,11 +199,9 @@ def _plan_title(food: str, foods: list[str] | None = None) -> str:
 
 
 def _walk_estimate(row: dict[str, Any]) -> int:
-    """Walking minutes for the leg into ``row``: routed, or 20 min per mile."""
-    minutes = row.get(WALK_MINUTES_COLUMN)
-    if minutes is not None:
-        return int(minutes)
-    return round(float(row.get(LEG_COLUMN) or 0) * 20)
+    """Walking minutes for the leg into ``row``, as the visit plan counts it:
+    routed, or straight-line miles with the usual detour."""
+    return round(leg_walk_minutes(row))
 
 
 def _plan_stop(

@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from .chains import CHAIN_LOCATIONS_COLUMN
 from .distance import DISTANCE_COLUMN
 from .hours import WEEKDAYS, _load_hours, format_clock, format_day_hours, open_intervals
-from .schedule import earliest_visit
+from .schedule import Travel, earliest_visit, route_leg_travel
 from .multi_food import FOOD_COLUMN, OTHER_FOODS_COLUMN
 from .tour_edits import ADDED_COLUMN
 
@@ -77,26 +77,33 @@ def planned_visits(
     end_time: time,
     minutes_per_stop: int,
     hours_key: str = "hours_json",
+    travel: Travel | None = None,
 ) -> list[PlannedVisit | None]:
     """Replay the visit plan for stops already in visiting order.
 
     For each stop this gives the arrival time, when that opening ends, and
     how long the tour waits for it to open after finishing the previous stop
-    (or after the window starts, for the first stop). It matches
-    :func:`food_tour.schedule.plan_visit_order`, which picks each arrival with
-    the same rule. A stop the plan could not reach gets ``None``.
+    and walking over (or after the window starts, for the first stop). By
+    default the walks are the route legs on the rows (see
+    :func:`food_tour.schedule.route_leg_travel`), the same times the app
+    schedules with, so it matches :func:`food_tour.schedule.schedule_in_order`.
+    A stop the plan could not reach gets ``None``.
     """
+    travel = travel or route_leg_travel(scheduled)
     window_end = _minutes(end_time)
     clock = _minutes(start_time)
+    previous: dict[str, Any] | None = None
     visits: list[PlannedVisit | None] = []
     for stop in scheduled:
-        visit = earliest_visit(stop.get(hours_key), weekday, clock, window_end)
+        ready = round(clock + travel(previous, stop))
+        visit = earliest_visit(stop.get(hours_key), weekday, ready, window_end)
         if visit is None:
             visits.append(None)
             continue
         arrival, closing = visit
-        visits.append(PlannedVisit(arrival, closing, arrival - clock))
+        visits.append(PlannedVisit(arrival, closing, arrival - ready))
         clock = arrival + minutes_per_stop
+        previous = stop
     return visits
 
 
@@ -214,8 +221,9 @@ def timing_notes(
                     f"it's {_hours_phrase(day_hours)}, and it closes at "
                     f"{format_clock(max(closings))}, before the other stops "
                     f"in your {window} window are done at {minutes_per_stop} "
-                    f"minutes each. It's left off the map. Try fewer minutes "
-                    f"per stop, fewer stops, or an earlier start.",
+                    f"minutes each plus the walks between them. It's left off "
+                    f"the map. Try fewer minutes per stop, fewer stops, or an "
+                    f"earlier start.",
                 )
             )
         else:
@@ -224,8 +232,8 @@ def timing_notes(
                     WARNING,
                     f"Doesn't fit the tour plan. On {weekday} it's "
                     f"{_hours_phrase(day_hours)}, but at {minutes_per_stop} "
-                    f"minutes per stop the other stops fill your {window} "
-                    f"window first. It's left off the map. Try fewer minutes "
+                    f"minutes per stop plus walking, the other stops fill your "
+                    f"{window} window first. It's left off the map. Try fewer minutes "
                     f"per stop, fewer stops, or a later end time.",
                 )
             )
@@ -256,7 +264,7 @@ def timing_notes(
             TimingNote(
                 INFO,
                 f"You'll wait about {visit.wait} minutes for it to open after "
-                f"the previous stop.",
+                f"the walk from the previous stop.",
             )
         )
 
