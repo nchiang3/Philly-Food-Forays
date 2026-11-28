@@ -85,6 +85,17 @@ class TourEditsTest(unittest.TestCase):
         self.assertEqual([row["business_id"] for row in ordered], ["c", "a", "b", "d"])
         self.assertEqual(apply_order(POOL[:2], None), POOL[:2])
 
+    def test_apply_order_slots_new_stops_where_they_add_least_walking(self):
+        def at(business_id, latitude):
+            return {"business_id": business_id, "latitude": latitude, "longitude": -75.16}
+
+        stops = [at("a", 39.92), at("c", 39.94), {**at("new", 39.93), "longitude": -75.175}]
+        ordered = apply_order(stops, ["a", "c"])
+        self.assertEqual([row["business_id"] for row in ordered], ["a", "new", "c"])
+        # With a start to the west, the new stop fits best before "a".
+        ordered = apply_order(stops, ["a", "c"], start=(39.93, -75.19))
+        self.assertEqual([row["business_id"] for row in ordered], ["new", "a", "c"])
+
     def test_remove_drops_stop_from_order(self):
         edits = TourEdits(food="Hoagie", order=["a", "b"])
         edits.remove("a")

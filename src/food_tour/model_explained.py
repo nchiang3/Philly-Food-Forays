@@ -22,7 +22,7 @@ from .ranking import (
     PRIOR_STRENGTH,
     SENTIMENT_WEIGHT,
 )
-from .restrooms import RESTROOM_RADIUS_MILES
+from .restrooms import NEAREST_RESTROOM_MAX_MILES, RESTROOM_RADIUS_MILES
 from .review_highlights import MAX_REVIEWS_PER_BUSINESS
 
 
@@ -362,12 +362,14 @@ DECISIONS = (
     ),
     (
         "Opening-hours ordering",
-        "With a visit window, repeatedly pick the stop you can visit soonest. Ties go to the one "
-        "that closes sooner, then to the higher rank. Overnight hours carry over.",
-        "A simple, explainable earliest-available heuristic that never sends you to a closed "
-        "door, and puts closing-soon places first.",
-        "Uses a fixed minutes-per-stop pace, not routed walking times, and does not search "
-        "every order, so an early-closing stop can occasionally be crowded out.",
+        "With a visit window, schedule a few candidate orders: soonest-available first (ties to "
+        "the one closing sooner, or to the nearest), and the shortest walk and its reverse. Keep "
+        "the one that fits the most stops, then has the least walking plus waiting. Overnight "
+        "hours carry over.",
+        "Never sends you to a closed door, and stops the earliest-available rule from zigzagging "
+        "across town when several places are open at once.",
+        "Uses a fixed minutes-per-stop pace, not routed walking times, and compares a handful of "
+        "orders rather than every one.",
     ),
     (
         "Shortest walking order",
@@ -398,10 +400,12 @@ DECISIONS = (
     (
         "Free maps and restroom data",
         "pydeck on CARTO's OpenStreetMap basemap, key-free Google Maps direction links, and "
-        f"OpenStreetMap and city restroom listings within {RESTROOM_RADIUS_MILES:g} miles of the route.",
+        f"OpenStreetMap and city restroom listings within {RESTROOM_RADIUS_MILES:g} miles of the route, "
+        f"plus each stop's closest listing within {NEAREST_RESTROOM_MAX_MILES:g} mile when none is closer.",
         "No Google Cloud billing or secrets to manage, and the app still hands off to Google Maps "
         "for turn-by-turn directions.",
-        "Community-mapped restroom data can be incomplete or out of date.",
+        "Community-mapped restroom data can be incomplete or out of date, and is thin in South "
+        "Philadelphia, so some stops have no listing nearby.",
     ),
 )
 

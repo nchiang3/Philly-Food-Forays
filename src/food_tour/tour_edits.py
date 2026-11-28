@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .distance import haversine_miles
+
 
 ADDED_COLUMN = "added by you"
 
@@ -95,13 +97,44 @@ def apply_edits(
 
 
 def apply_order(
-    stops: list[dict[str, Any]], order: list[str] | None
+    stops: list[dict[str, Any]],
+    order: list[str] | None,
+    start: tuple[float, float] | None = None,
 ) -> list[dict[str, Any]]:
-    """Sort ``stops`` by the chosen ``order``; stops it doesn't name go last."""
+    """Sort ``stops`` by the chosen ``order``.
+
+    Stops the order doesn't name (ones added after the person reordered)
+    are slotted in where they add the least walking, measured from
+    ``start`` when given. Without coordinates they go last.
+    """
     if order is None:
         return list(stops)
     position = {business_id: index for index, business_id in enumerate(order)}
-    return sorted(
-        stops,
-        key=lambda row: position.get(row["business_id"], len(position)),
+    named = sorted(
+        (row for row in stops if row["business_id"] in position),
+        key=lambda row: position[row["business_id"]],
     )
+    unnamed = [row for row in stops if row["business_id"] not in position]
+    try:
+        points = {id(row): (float(row["latitude"]), float(row["longitude"])) for row in stops}
+    except (KeyError, TypeError, ValueError):
+        return named + unnamed
+
+    def miles(a, b) -> float:
+        return haversine_miles(*a, *b) if a is not None and b is not None else 0.0
+
+    ordered = list(named)
+    for row in unnamed:
+        here = points[id(row)]
+        route = ([start] if start is not None else []) + [points[id(r)] for r in ordered]
+        offset = 1 if start is not None else 0
+        best_slot, best_extra = len(ordered), None
+        for slot in range(len(ordered) + 1):
+            before = route[slot + offset - 1] if slot + offset - 1 >= 0 else None
+            after = route[slot + offset] if slot + offset < len(route) else None
+            extra = miles(before, here) + miles(here, after) - miles(before, after)
+            # Ties keep the stop later, nearer where it used to be added.
+            if best_extra is None or extra <= best_extra + 1e-9:
+                best_slot, best_extra = slot, extra
+        ordered.insert(best_slot, row)
+    return ordered

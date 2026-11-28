@@ -10,6 +10,9 @@ from .distance import haversine_miles
 PHLUSH_SOURCE = "https://www.phila.gov/programs/philly-phlush/how-to-access-philly-phlush-restrooms/"
 VISITOR_CENTER_SOURCE = "https://www.phlvisitorcenter.com/IndependenceVisitorCenter"
 RESTROOM_RADIUS_MILES = 0.35
+# A stop with nothing inside the radius still gets its closest listing, as
+# long as it is within this walk.
+NEAREST_RESTROOM_MAX_MILES = 1.0
 OSM_RESTROOMS_PATH = Path(__file__).resolve().parents[2] / "data" / "philadelphia_osm_restrooms.json"
 
 # Pins mark approximate facility or venue locations. Entrance notes come from
@@ -134,17 +137,78 @@ def _distance_to_segment(latitude, longitude, first, last):
     )
 
 
-def nearby_restrooms(path: list[list[float]]) -> list[dict]:
-    """Find listed restrooms near the route line, including single-stop tours."""
+def _near_route(restroom: dict, segments) -> bool:
+    return any(
+        _distance_to_segment(restroom["latitude"], restroom["longitude"], first, last)
+        <= RESTROOM_RADIUS_MILES
+        for first, last in segments
+    )
+
+
+def nearby_restrooms(
+    path: list[list[float]], stops: list[tuple[float, float]] | None = None
+) -> list[dict]:
+    """Find listed restrooms for a tour.
+
+    ``path`` is the route line as ``[longitude, latitude]`` pairs. Listings
+    within :data:`RESTROOM_RADIUS_MILES` of the line are included. With
+    ``stops`` (``(latitude, longitude)`` in tour order), every stop also gets
+    its closest listing when nothing is within the radius of it, up to
+    :data:`NEAREST_RESTROOM_MAX_MILES` away, so stops in areas with few
+    mapped restrooms aren't left without one. Each listing then gains
+    ``nearest_stop`` (1-based tour number), ``miles_to_stop`` and a short
+    ``near`` label, and the list is sorted by tour number so pins follow
+    the walk.
+    """
     if not path:
         return []
     segments = list(zip(path, path[1:])) or [(path[0], path[0])]
+    listings = _restroom_listings()
+    chosen = [restroom for restroom in listings if _near_route(restroom, segments)]
+    if not stops:
+        return chosen
+
+    def miles_to(restroom, stop):
+        return haversine_miles(restroom["latitude"], restroom["longitude"], *stop)
+
+    chosen_ids = {restroom["id"] for restroom in chosen}
+    for stop in stops:
+        if any(miles_to(restroom, stop) <= RESTROOM_RADIUS_MILES for restroom in chosen):
+            continue
+        closest = min(listings, key=lambda restroom: miles_to(restroom, stop), default=None)
+        if (
+            closest is not None
+            and closest["id"] not in chosen_ids
+            and miles_to(closest, stop) <= NEAREST_RESTROOM_MAX_MILES
+        ):
+            chosen.append(closest)
+            chosen_ids.add(closest["id"])
+
+    annotated = []
+    for restroom in chosen:
+        number, stop = min(
+            enumerate(stops, start=1), key=lambda item: miles_to(restroom, item[1])
+        )
+        miles = miles_to(restroom, stop)
+        annotated.append({
+            **restroom,
+            "nearest_stop": number,
+            "miles_to_stop": round(miles, 2),
+            "near": f"{miles:.2f} mi from stop {number}",
+        })
+    return sorted(annotated, key=lambda row: (row["nearest_stop"], row["miles_to_stop"]))
+
+
+def stops_without_restroom(
+    restrooms: list[dict], stops: list[tuple[float, float]]
+) -> list[int]:
+    """Tour numbers (1-based) of stops with no listing within the radius."""
     return [
-        restroom
-        for restroom in _restroom_listings()
-        if any(
-            _distance_to_segment(restroom["latitude"], restroom["longitude"], first, last)
+        number
+        for number, (latitude, longitude) in enumerate(stops, start=1)
+        if not any(
+            haversine_miles(row["latitude"], row["longitude"], latitude, longitude)
             <= RESTROOM_RADIUS_MILES
-            for first, last in segments
+            for row in restrooms
         )
     ]
