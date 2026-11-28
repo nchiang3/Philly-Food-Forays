@@ -337,6 +337,37 @@ sentence. Unit tests in `tests/test_stop_details.py` and
 visit plan, each timing note, the "why" reasons, review collection, themes,
 quote selection, and empty inputs.
 
+## Take your plan with you
+
+The bottom of the "3. Stop details" step offers take-home copies of the tour.
+`src/food_tour/export.py` gathers the plan once (stops in map order, arrival
+times, walking legs, full addresses, Google Maps links, opening-hours notes,
+the "why this stop" reasons, and all seven days of hours) and writes it out as:
+
+- **PDF** for printing or sharing on a phone, with clickable map and walking
+  directions links.
+- **Word document (.docx)** for editing before the trip.
+- **Calendar file (.ics)** with one event per mapped stop on the chosen tour
+  date, in Philadelphia time (America/New_York). Each event lasts the minutes
+  per stop and holds the address, map link, timing notes, and reasons. It
+  opens in Google Calendar, Apple Calendar, and Outlook.
+- **Email draft.** An "Open an email draft" button is a `mailto:` link that
+  opens the person's own mail app with the plan in a new message. The optional
+  email box only fills in the To line; the app never sends or stores it.
+  Because many mail apps cut off long links, the body drops detail (reasons,
+  then map links, then later stops) until it fits, and points to the PDF.
+
+The tour date defaults to the next date that falls on the planned visit day,
+and the step warns if a different weekday is picked. Without a visit window,
+the person picks a start time and suggested times allow the minutes per stop
+plus the walk to the next stop.
+
+All four exports are built with the Python standard library, so they need no
+new packages, accounts, email service, or API keys. Unit tests in
+`tests/test_export.py` check stop order and times, the email link's length
+limit, calendar escaping, line folding, and time zone, that every Word part is
+well-formed XML, and that the PDF's cross-reference table points at each object.
+
 ## Model explained
 
 The "5. Model explained" step, after "4. Details & stats", explains the
