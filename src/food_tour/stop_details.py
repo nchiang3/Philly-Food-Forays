@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import time
 from typing import Any
@@ -11,6 +12,7 @@ from .chains import CHAIN_LOCATIONS_COLUMN
 from .distance import DISTANCE_COLUMN
 from .hours import WEEKDAYS, _load_hours, format_clock, format_day_hours, open_intervals
 from .schedule import earliest_visit
+from .multi_food import FOOD_COLUMN, OTHER_FOODS_COLUMN
 from .tour_edits import ADDED_COLUMN
 
 
@@ -301,7 +303,7 @@ def timing_notes(
 def why_picked(
     row: dict[str, Any],
     rank: int,
-    total: int,
+    total: int | Mapping[str, int],
     food: str,
     tour: list[dict[str, Any]],
     start_label: str | None = None,
@@ -310,8 +312,15 @@ def why_picked(
 
     ``rank`` is the restaurant's position (1 = best) among the ``total``
     restaurants that match the filters, and ``tour`` is every stop on the
-    tour, used to point out where this stop leads the others.
+    tour, used to point out where this stop leads the others. On a tour of
+    several foods, the row's own ``food`` is used, ``total`` maps each food
+    to its number of matches, and the stop is compared only with the other
+    stops for the same food.
     """
+    food = row.get(FOOD_COLUMN) or food
+    if isinstance(total, Mapping):
+        total = int(total.get(food, 0))
+    multi_food = len({stop.get(FOOD_COLUMN) for stop in tour}) > 1
     reasons = []
     if row.get(ADDED_COLUMN):
         reasons.append("You added this stop to the tour yourself.")
@@ -331,16 +340,26 @@ def why_picked(
     )
     if food_stars is not None:
         food_sentence += f" (those reviews average {float(food_stars):.1f} stars)"
-    others = [stop for stop in tour if stop is not row]
+    others = [
+        stop
+        for stop in tour
+        if stop is not row and stop.get(FOOD_COLUMN, food) == food
+    ]
+    same_food = "stop for it" if multi_food else "stop"
     if others and mentions > max(
         int(stop.get("matching food reviews") or 0) for stop in others
     ):
-        food_sentence += ", the most of any stop on this tour"
+        food_sentence += f", the most of any {same_food} on this tour"
     elif others and share > max(
         float(stop.get("food positive sentiment") or 0) for stop in others
     ):
-        food_sentence += ", the most positive of any stop on this tour"
+        food_sentence += f", the most positive of any {same_food} on this tour"
     reasons.append(food_sentence + ".")
+
+    also = str(row.get(OTHER_FOODS_COLUMN) or "")
+    if also:
+        plural = "s" if "," in also else ""
+        reasons.append(f"It also matches your other pick{plural}: {also}.")
 
     yelp_stars = row.get("Yelp stars")
     overall = row.get("overall Yelp reviews")

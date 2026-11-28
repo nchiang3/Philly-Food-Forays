@@ -14,7 +14,7 @@ import json
 import math
 import re
 from collections import Counter
-from typing import Any, BinaryIO, Iterable
+from typing import Any, BinaryIO, Iterable, Mapping
 
 from .food_matching import FOOD_ALIASES, extract_food_snippets, match_foods, normalize_text
 
@@ -69,10 +69,83 @@ def collect_food_reviews(
     sentences that mention the food). Every requested business appears in
     the result, with an empty list when no review mentions the food.
     """
-    wanted = {str(business_id) for business_id in business_ids}
-    found: dict[str, list[dict[str, Any]]] = {business_id: [] for business_id in wanted}
-    if not wanted:
+    return collect_reviews_by_food(
+        binary_file, {food: business_ids}, max_per_business
+    )[food]
+
+
+def collect_reviews_by_food(
+    binary_file: BinaryIO,
+    business_ids_by_food: Mapping[str, Iterable[str]],
+    max_per_business: int = MAX_REVIEWS_PER_BUSINESS,
+) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    """Like :func:`collect_food_reviews` for several foods in one pass.
+
+    ``business_ids_by_food`` names the stops to read for each food, so a
+    tour of cheesesteaks and water ice streams the file only once. The
+    result maps each food to its businesses' reviews.
+    """
+    wanted_by_food = {
+        food: {str(business_id) for business_id in business_ids}
+        for food, business_ids in business_ids_by_food.items()
+    }
+    found = {
+        food: {business_id: [] for business_id in wanted}
+        for food, wanted in wanted_by_food.items()
+    }
+    foods_by_id: dict[str, list[str]] = {}
+    for food, wanted in wanted_by_food.items():
+        for business_id in wanted:
+            foods_by_id.setdefault(business_id, []).append(food)
+    if not foods_by_id:
         return found
+
+    text_file = _text_reader(binary_file)
+    try:
+        for line in text_file:
+            if not any(business_id in line for business_id in foods_by_id):
+                continue
+            try:
+                review = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(review, dict):
+                continue
+            business_id = str(review.get("business_id", ""))
+            if business_id not in foods_by_id:
+                continue
+            snippets = extract_food_snippets(str(review.get("text", "")))
+            if not any(snippets.get(food) for food in foods_by_id[business_id]):
+                continue
+            try:
+                stars = float(review.get("stars"))
+            except (TypeError, ValueError):
+                continue
+            try:
+                useful = int(review.get("useful") or 0)
+            except (TypeError, ValueError):
+                useful = 0
+            for food in foods_by_id[business_id]:
+                snippet = snippets.get(food)
+                if snippet:
+                    found[food][business_id].append(
+                        {
+                            "stars": stars,
+                            "useful": useful,
+                            "date": str(review.get("date") or ""),
+                            "snippet": snippet,
+                        }
+                    )
+    finally:
+        text_file.detach()
+        binary_file.seek(0)
+
+    for reviews_by_id in found.values():
+        for business_id, reviews in reviews_by_id.items():
+            if len(reviews) > max_per_business:
+                reviews.sort(key=lambda review: review["date"], reverse=True)
+                reviews_by_id[business_id] = reviews[:max_per_business]
+    return found
 
     text_file = _text_reader(binary_file)
     try:

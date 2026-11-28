@@ -19,6 +19,7 @@ from xml.sax.saxutils import escape as xml_escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .hours import WEEKDAYS, format_clock, format_day_hours
+from .multi_food import FOOD_COLUMN, foods_label
 from .route import CUMULATIVE_COLUMN, LEG_COLUMN, WALK_MINUTES_COLUMN
 from .stop_details import (
     full_address,
@@ -51,6 +52,7 @@ class PlanStop:
     week_hours: list[tuple[str, str]]
     notes: list[str]
     reasons: list[str]
+    food: str | None = None  # Set on tours of several foods.
 
     @property
     def arrive(self) -> str | None:
@@ -107,6 +109,8 @@ def build_tour_plan(
     still has a sensible order of events.
     """
     tour = route_rows + skipped
+    tour_foods = list(dict.fromkeys(row[FOOD_COLUMN] for row in tour if row.get(FOOD_COLUMN)))
+    multi_food = len(tour_foods) > 1
     if planned_window is not None:
         weekday, window_start, window_end, stay = planned_window
         visits = planned_visits(route_rows, weekday, window_start, window_end, stay)
@@ -130,7 +134,7 @@ def build_tour_plan(
             _plan_stop(
                 row, position, visit, start_minute, stay, weekday, window_start,
                 window_end, restaurants_by_id, rank_by_id, total_matches, food,
-                tour, distance_start_label,
+                tour, distance_start_label, multi_food,
             )
         )
     for row in skipped:
@@ -138,11 +142,13 @@ def build_tour_plan(
             _plan_stop(
                 row, None, None, None, stay, weekday, window_start, window_end,
                 restaurants_by_id, rank_by_id, total_matches, food, tour,
-                distance_start_label,
+                distance_start_label, multi_food,
             )
         )
 
     summary = []
+    if multi_food:
+        summary.append(f"Foods on this tour: {foods_label(tour_foods)}.")
     if visit_date is not None:
         summary.append(f"Tour date: {visit_date:%A, %B} {visit_date.day}, {visit_date.year}.")
     mapped = [stop for stop in stops if stop.number is not None]
@@ -174,13 +180,19 @@ def build_tour_plan(
         "check before you go."
     )
     return TourPlan(
-        title=f"{food} tour" if food.lower().startswith("philly") else f"Philly {food} tour",
+        title=_plan_title(food, tour_foods if multi_food else None),
         summary=summary,
         stops=stops,
         directions_urls=list(directions_urls or []),
         weekday=weekday,
         timed=planned_window is not None,
     )
+
+
+def _plan_title(food: str, foods: list[str] | None = None) -> str:
+    if foods:
+        return f"Philly food tour: {foods_label(foods)}"
+    return f"{food} tour" if food.lower().startswith("philly") else f"Philly {food} tour"
 
 
 def _walk_estimate(row: dict[str, Any]) -> int:
@@ -194,6 +206,7 @@ def _walk_estimate(row: dict[str, Any]) -> int:
 def _plan_stop(
     row, position, visit, start_minute, stay, weekday, window_start, window_end,
     restaurants_by_id, rank_by_id, total_matches, food, tour, start_label,
+    multi_food=False,
 ) -> PlanStop:
     restaurant = restaurants_by_id.get(row.get("business_id"), {})
     address = full_address(row, restaurant)
@@ -229,6 +242,7 @@ def _plan_stop(
             tour,
             start_label,
         ),
+        food=row.get(FOOD_COLUMN) if multi_food else None,
     )
 
 
@@ -248,6 +262,10 @@ def _walk_line(stop: PlanStop) -> str | None:
     return line + " from the previous stop."
 
 
+def _food_line(stop: PlanStop) -> str | None:
+    return f"Food: {stop.food}." if stop.food else None
+
+
 def _time_line(stop: PlanStop, plan: TourPlan) -> str | None:
     if stop.arrive is None:
         return None
@@ -258,7 +276,7 @@ def _time_line(stop: PlanStop, plan: TourPlan) -> str | None:
 def _stop_blocks(stop: PlanStop, plan: TourPlan) -> list[tuple[str, str]]:
     """(kind, text) blocks for one stop, shared by the PDF and Word writers."""
     blocks: list[tuple[str, str]] = [("stop", stop.heading)]
-    for line in (_time_line(stop, plan), _walk_line(stop)):
+    for line in (_food_line(stop), _time_line(stop, plan), _walk_line(stop)):
         if line:
             blocks.append(("strong", line))
     blocks.append(("text", stop.address or "Address unavailable"))
@@ -303,7 +321,7 @@ def plan_text(plan: TourPlan, *, detail: int = 2) -> str:
         lines += ["", f"Walking directions: {url}"]
     for stop in plan.stops:
         lines += ["", stop.heading]
-        for line in (_time_line(stop, plan), _walk_line(stop)):
+        for line in (_food_line(stop), _time_line(stop, plan), _walk_line(stop)):
             if line:
                 lines.append(line)
         lines.append(stop.address or "Address unavailable")
@@ -421,7 +439,9 @@ def plan_ics(plan: TourPlan, visit_date: date, now: datetime | None = None) -> b
         if stop.start_minute is None:
             continue
         description = [
-            line for line in (_time_line(stop, plan), _walk_line(stop)) if line
+            line
+            for line in (_food_line(stop), _time_line(stop, plan), _walk_line(stop))
+            if line
         ]
         description += stop.notes
         description += ["", "Why this stop:"] + [f"- {r}" for r in stop.reasons]

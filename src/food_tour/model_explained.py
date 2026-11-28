@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from html import escape
+from collections.abc import Mapping
 from typing import Any
 
 from .chains import REFERENCE_COUNT
@@ -227,12 +228,26 @@ def ranking_intro_html() -> str:
 """
 
 
-def ranking_terms_html(prior: float | None, food: str) -> str:
-    prior_text = (
-        f"For {escape(food)} with your current filters, s&#772; is about {prior:.0%}."
-        if prior is not None
-        else ""
-    )
+def ranking_terms_html(
+    prior: float | None | Mapping[str, float | None], food: str
+) -> str:
+    """Score terms. ``prior`` may map each food of a multi-food tour to its prior."""
+    priors = prior if isinstance(prior, Mapping) else {food: prior}
+    known = [(name, value) for name, value in priors.items() if value is not None]
+    if len(known) == 1:
+        prior_text = (
+            f"For {escape(known[0][0])} with your current filters, s&#772; is "
+            f"about {known[0][1]:.0%}."
+        )
+    elif known:
+        prior_text = (
+            "Each food is scored against its own pool. With your current "
+            "filters, s&#772; is about "
+            + "; ".join(f"{value:.0%} for {escape(name)}" for name, value in known)
+            + "."
+        )
+    else:
+        prior_text = ""
     return f"""
 <div class="mx-two-column mx-terms">
   <div class="mx-card">
@@ -268,6 +283,7 @@ def breakdown_html(breakdown: list[dict[str, Any]], food: str) -> str:
     """Stacked bars showing how each tour stop's score splits into its parts."""
     if not breakdown:
         return ""
+    multi_food = len({item.get("food") for item in breakdown}) > 1
     rows = []
     for item in breakdown:
         parts = item["parts"]
@@ -279,11 +295,21 @@ def breakdown_html(breakdown: list[dict[str, Any]], food: str) -> str:
         detail = ", ".join(
             f"{escape(label.lower())} {parts[key]:.1f}" for key, label, _ in SEGMENTS
         )
+        food_tag = (
+            f'<span class="mx-bar-food">{escape(item["food"])}</span>'
+            if multi_food and item.get("food")
+            else ""
+        )
         rows.append(
-            f'<li><span class="mx-bar-name">{escape(item["name"])}</span>'
+            f'<li><span class="mx-bar-name">{escape(item["name"])}{food_tag}</span>'
             f'<span class="mx-bar" role="img" aria-label="Score {item["score"]:.1f}: {detail}">{segments}</span>'
             f'<span class="mx-bar-score">{item["score"]:.1f}</span></li>'
         )
+    multi_note = (
+        " Each stop is scored against the other restaurants for its own food."
+        if multi_food
+        else ""
+    )
     legend = "".join(
         f'<span><i class="mx-seg-{key}"></i>{escape(label)}</span>' for key, label, _ in SEGMENTS
     )
@@ -291,7 +317,7 @@ def breakdown_html(breakdown: list[dict[str, Any]], food: str) -> str:
 <section class="mx-card">
   <h3>Your tour's scores, decomposed</h3>
   <p class="mx-muted">Live from your current {escape(food)} search. Each bar is out of 100 points;
-  hover a segment for its exact value.</p>
+  hover a segment for its exact value.{multi_note}</p>
   <div class="mx-legend">{legend}</div>
   <ol class="mx-bars">{''.join(rows)}</ol>
 </section>
