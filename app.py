@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from base64 import b64encode
-from datetime import time
+from datetime import date, time
 from html import escape
 from pathlib import Path
 from urllib.parse import urlencode
@@ -68,6 +68,7 @@ from food_tour.stop_details import (  # noqa: E402
     weekly_hours,
     why_picked,
 )
+from food_tour import export as plan_export  # noqa: E402
 from food_tour import model_explained  # noqa: E402
 from food_tour.walking import WalkingRoute, fetch_walking_route  # noqa: E402
 from food_tour.schedule import (  # noqa: E402
@@ -457,6 +458,105 @@ def show_stop_details(
                     cached_review_highlights(review_file, row["business_id"], food),
                     food,
                 )
+
+
+def show_plan_exports(plan_inputs: dict) -> None:
+    """Downloads (PDF, Word, calendar) and a mailto link for the tour plan."""
+    planned_window = plan_inputs["planned_window"]
+    weekday = planned_window[0] if planned_window else None
+    st.subheader("Take your plan with you")
+    st.caption(
+        "Save the plan as a PDF or Word file, add each stop to your calendar, "
+        "or email it to yourself. Everything is made right here in the app: "
+        "no account or sign-in needed."
+    )
+    date_column, time_column = st.columns(2)
+    visit_date = date_column.date_input(
+        "Tour date",
+        value=plan_export.next_weekday(weekday, date.today()),
+        min_value=date.today(),
+        format="MM/DD/YYYY",
+        key="export_tour_date",
+    )
+    start = time(12, 0)
+    if planned_window is None:
+        start = time_column.selectbox(
+            "Start time",
+            VISIT_TIMES[:-1],
+            index=VISIT_TIMES.index(start),
+            format_func=format_visit_time,
+            key="export_start_time",
+        )
+        st.caption(
+            f"No visit day and time is set, so suggested times allow "
+            f"{plan_inputs['minutes_per_stop']} minutes at each stop plus the "
+            "walk to the next. Turn on \"Filter by planned visit day and time\" on the "
+            "planner to schedule around opening hours."
+        )
+    elif visit_date.strftime("%A") != weekday:
+        st.warning(
+            f"Your plan is checked against {weekday} hours, but "
+            f"{visit_date:%B} {visit_date.day} is a {visit_date:%A}. "
+            "Hours may differ that day."
+        )
+    plan = plan_export.build_tour_plan(
+        **plan_inputs, start_time=start, visit_date=visit_date
+    )
+    stem = plan_export.file_stem(plan)
+
+    pdf_column, word_column, calendar_column = st.columns(3)
+    pdf_column.download_button(
+        "Download PDF",
+        plan_export.plan_pdf(plan),
+        file_name=f"{stem}.pdf",
+        mime="application/pdf",
+        icon=":material/picture_as_pdf:",
+        width="stretch",
+        on_click="ignore",
+    )
+    word_column.download_button(
+        "Download Word",
+        plan_export.plan_docx(plan),
+        file_name=f"{stem}.docx",
+        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        icon=":material/description:",
+        width="stretch",
+        on_click="ignore",
+    )
+    calendar_column.download_button(
+        "Add to calendar (.ics)",
+        plan_export.plan_ics(plan, visit_date),
+        file_name=f"{stem}.ics",
+        mime="text/calendar",
+        icon=":material/calendar_add_on:",
+        width="stretch",
+        on_click="ignore",
+    )
+    st.caption(
+        "The calendar file opens in Google Calendar, Apple Calendar, or "
+        "Outlook with one event per stop, in Philadelphia time."
+    )
+
+    with st.container(border=True):
+        st.markdown("**Email it to yourself**")
+        email_column, button_column = st.columns([3, 2], vertical_alignment="bottom")
+        address = email_column.text_input(
+            "Your email (optional)",
+            key="export_email",
+            placeholder="you@example.com",
+            help="Only fills in the To line of the draft. The app doesn't send or store it.",
+        )
+        button_column.link_button(
+            "Open an email draft",
+            plan_export.mailto_url(plan, address),
+            icon=":material/mail:",
+            width="stretch",
+        )
+        st.caption(
+            "Opens your own mail app with the plan in a new message, ready to "
+            "send. Long plans are shortened to fit, so attach the PDF for "
+            "every detail."
+        )
 
 
 def show_model_explained(
@@ -931,6 +1031,33 @@ if active_step == STOP_DETAILS_STEP:
                 ),
                 review_upload,
             )
+            if route_rows or skipped:
+                planned_window = (
+                    (visit_day, visit_start_time, visit_end_time, minutes_per_stop)
+                    if filter_by_visit
+                    else None
+                )
+                plan_inputs = dict(
+                    route_rows=route_rows,
+                    skipped=skipped,
+                    rank_by_id={
+                        row["business_id"]: rank
+                        for rank, row in enumerate(filtered, start=1)
+                    },
+                    total_matches=len(filtered),
+                    food=selected_food,
+                    restaurants_by_id={row["business_id"]: row for row in restaurants},
+                    planned_window=planned_window,
+                    distance_start_label=(
+                        ("the top-ranked restaurant" if start_name == TOP_RANKED_START else start_name)
+                        if filter_by_distance and distance_mode == NEAR_START
+                        else None
+                    ),
+                    route_start_label=route_start_label,
+                    directions_urls=google_maps_walking_urls(route_rows, route_start),
+                    minutes_per_stop=minutes_per_stop,
+                )
+                show_plan_exports(plan_inputs)
 
 if active_step == STATS_STEP:
     with content:
