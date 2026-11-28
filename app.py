@@ -73,8 +73,15 @@ from food_tour.chains import (  # noqa: E402
 from food_tour.food_matching import FOOD_ALIASES  # noqa: E402
 from food_tour.multi_food import (  # noqa: E402
     FOOD_COLUMN,
+    MULTI_FOOD_COLOR,
+    MULTI_FOOD_RING,
     OTHER_FOODS_COLUMN,
     coverage_message,
+    food_color,
+    rgb,
+    serves_several,
+    stop_color,
+    stop_foods,
     edits_key,
     food_counts,
     food_mix,
@@ -174,6 +181,62 @@ def row_food(row: dict, fallback: str) -> str:
     return row.get(FOOD_COLUMN) or fallback
 
 
+def food_tag_html(food: str, extra_class: str = "") -> str:
+    """A pill in the food's own color."""
+    return (
+        f'<span class="tour-row-tag tour-row-food {extra_class}" '
+        f'style="background: {food_color(food)}">{escape(food)}</span>'
+    )
+
+
+def several_foods_badge_html(row: dict, extra_class: str = "") -> str:
+    """Charcoal badge with a gold ring for a stop that serves several picked foods."""
+    count = len(stop_foods(row))
+    return (
+        f'<span class="tour-row-tag tour-row-several {extra_class}" '
+        f'title="Serves {count} of your foods">★ {count} of your foods</span>'
+    )
+
+
+def stop_food_tags_html(row: dict, extra_class: str = "") -> str:
+    """Every picked food a stop serves, plus the several-foods badge if it applies."""
+    tags = "".join(food_tag_html(food, extra_class) for food in stop_foods(row))
+    if serves_several(row):
+        tags += several_foods_badge_html(row, extra_class)
+    return tags
+
+
+def number_badge_html(row: dict, number) -> str:
+    """Round stop number, colored by food on tours of several foods."""
+    if not multi_food_tour:
+        return f'<span class="tour-row-num" aria-hidden="true">{number}</span>'
+    ring = " tour-row-num-several" if serves_several(row) else ""
+    return (
+        f'<span class="tour-row-num{ring}" aria-hidden="true" '
+        f'style="background: {stop_color(row)}">{number}</span>'
+    )
+
+
+def food_legend_html(foods: list[str], stops: list[dict]) -> str:
+    """Color key for the chosen foods, plus the several-foods color if used."""
+    items = [
+        f'<span class="food-legend-item" role="listitem"><span class="food-legend-dot" '
+        f'style="background: {food_color(food)}"></span>{escape(food)}</span>'
+        for food in foods
+    ]
+    if any(serves_several(row) for row in stops):
+        items.append(
+            '<span class="food-legend-item" role="listitem"><span class="food-legend-dot '
+            f'food-legend-several" style="background: {MULTI_FOOD_COLOR}"></span>'
+            "★ Serves several of your foods</span>"
+        )
+    return (
+        '<div class="food-legend" role="list" aria-label="Stop colors">'
+        + "".join(items)
+        + "</div>"
+    )
+
+
 def change_step(step: int) -> None:
     st.session_state["active_step"] = step
 
@@ -262,14 +325,10 @@ def show_edit_summary(edits: TourEdits, key: str) -> None:
 
 def stop_row_html(row: dict, number=None, note: str | None = None) -> str:
     """One stop: number badge, name, tags, address, and score pill."""
-    badge = (
-        f'<span class="tour-row-num" aria-hidden="true">{number}</span>'
-        if number is not None
-        else ""
-    )
+    badge = number_badge_html(row, number) if number is not None else ""
     tags = ""
     if multi_food_tour and row.get(FOOD_COLUMN):
-        tags += f'<span class="tour-row-tag tour-row-food">{escape(row[FOOD_COLUMN])}</span>'
+        tags += stop_food_tags_html(row)
     if row.get(ADDED_COLUMN):
         tags += '<span class="tour-row-tag">Added by you</span>'
     if note:
@@ -394,6 +453,7 @@ CARTO_VOYAGER_STYLE = (
     "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json"
 )
 ROUTE_COLOR = [44, 98, 155]
+MULTI_ROUTE_COLOR = [110, 104, 108]
 START_COLOR = [166, 35, 54]
 
 
@@ -434,11 +494,22 @@ def show_tour_map(
         {**marker, "color": START_COLOR if marker["is_start"] else ROUTE_COLOR}
         for marker in map_markers(route_rows, start, start_label)
     ]
+    route_color = ROUTE_COLOR
     if multi_food_tour:
+        # Neutral route line, so the colored stops stand out from it.
+        route_color = MULTI_ROUTE_COLOR
         stop_markers = [marker for marker in markers if not marker["is_start"]]
         for marker, row in zip(stop_markers, route_rows):
             if row.get(FOOD_COLUMN):
-                marker["title"] += f" · {row[FOOD_COLUMN]}"
+                foods = stop_foods(row)
+                marker["title"] += " · " + " + ".join(foods)
+                if len(foods) > 1:
+                    marker["title"] += f" (★ {len(foods)} of your foods)"
+                marker["color"] = rgb(stop_color(row))
+                if len(foods) > 1:
+                    marker["ring"] = rgb(MULTI_FOOD_RING)
+    for marker in markers:
+        marker.setdefault("ring", [255, 255, 255])
     view = map_view(
         [(row["latitude"], row["longitude"]) for row in markers]
         + [(latitude, longitude) for longitude, latitude in path]
@@ -449,7 +520,7 @@ def show_tour_map(
             "PathLayer",
             data=[{"path": path}],
             get_path="path",
-            get_color=ROUTE_COLOR,
+            get_color=route_color,
             width_min_pixels=4,
         ),
         pdk.Layer(
@@ -458,9 +529,9 @@ def show_tour_map(
             data=markers,
             get_position=["longitude", "latitude"],
             get_fill_color="color",
-            get_line_color=[255, 255, 255],
+            get_line_color="ring",
             stroked=True,
-            line_width_min_pixels=2,
+            line_width_min_pixels=3 if multi_food_tour else 2,
             get_radius=25,
             radius_min_pixels=13,
             pickable=True,
@@ -673,8 +744,9 @@ def show_stop_details(
             st.markdown(f"#### {heading}")
             if multi_food_tour:
                 st.html(
-                    '<span class="tour-row-tag tour-row-food stop-food-tag">'
-                    f"For the {escape(row_food(row, food))}</span>"
+                    '<div class="stop-food-tags">'
+                    + stop_food_tags_html(row, "stop-food-tag")
+                    + "</div>"
                 )
             info_column, why_column = st.columns([2, 3], gap="large")
             with info_column:
@@ -1208,6 +1280,7 @@ if active_step == 1:
                 "Your foods take turns on the tour, best spots first. Each "
                 "score compares a restaurant with the others for the same food."
             )
+            st.html(food_legend_html(selected_foods, pool))
         if food_coverage and pool:
             st.warning(food_coverage)
         if not selected_foods:
@@ -1320,9 +1393,24 @@ if active_step == 2:
                 if selected_restroom:
                     show_restroom_details(selected_restroom)
                 st.subheader("Stops")
-                for row in route_rows:
-                    food_note = f" · {row[FOOD_COLUMN]}" if multi_food_tour else ""
-                    st.text(f"{row[order_column]}. {row['name']}{food_note}")
+                if multi_food_tour:
+                    st.html(
+                        food_legend_html(selected_foods, route_rows)
+                        + '<ol class="map-stop-list">'
+                        + "".join(
+                            f'<li>{number_badge_html(row, row[order_column])}'
+                            f'<span><span class="tour-row-sr">{row[order_column]}. </span>'
+                            f'{escape(row["name"])}<br>'
+                            f'<small>{escape(" + ".join(stop_foods(row)))}'
+                            + (" · ★ several foods" if serves_several(row) else "")
+                            + "</small></span></li>"
+                            for row in route_rows
+                        )
+                        + "</ol>"
+                    )
+                else:
+                    for row in route_rows:
+                        st.text(f"{row[order_column]}. {row['name']}")
             if walking is not None:
                 st.caption(
                     "The map line, miles, and minutes follow walkable streets and "
@@ -1368,6 +1456,8 @@ if active_step == STOP_DETAILS_STEP:
                     st.warning(shortfall)
             if food_coverage:
                 st.warning(food_coverage)
+            if multi_food_tour:
+                st.html(food_legend_html(selected_foods, route_rows + skipped))
             if not edits.is_empty:
                 st.caption(f"Showing your edited tour ({edits.summary()}).")
             show_stop_details(

@@ -153,6 +153,27 @@ chosen. `src/food_tour/multi_food.py` builds the tour:
   highlights summarize each stop's own food and still read the review file
   once.
 
+### Color-coded stops
+
+On a tour of several foods, each food has a fixed color, so it looks the same
+whatever else is picked: Philly Cheesesteak blue, Roast Pork Sandwich rust,
+Hoagie green, Philadelphia Soft Pretzel mustard, Tomato Pie purple, Scrapple
+teal, and Water Ice raspberry. A stop that serves more than one of the chosen
+foods is charcoal with a gold ring and a "★ N of your foods" badge. White text
+on every color meets the WCAG AA 4.5:1 contrast ratio, and every color comes
+with the food's name in text, so color is never the only cue.
+
+- Step 1 shows a legend above the tour, colors each stop's number, and tags
+  each stop and alternate with every chosen food it serves.
+- The map colors each marker by food (several-food stops get the gold ring),
+  draws the route in neutral gray so the stops stand out, names the foods in
+  each marker's tooltip, and shows the legend above a colored stop list.
+- The map step's stop editor and each Stop details card use the same tags,
+  and Stop details repeats the legend.
+- Model explained colors each score bar's food tag, and the exports' "Food:"
+  line becomes "Foods: A and B (serves 2 of your foods)" for such stops.
+- The colors live in `FOOD_COLORS` in `src/food_tour/multi_food.py`.
+
 ## Distance filtering between top locations
 
 `src/food_tour/distance.py` adds a walking-distance filter that runs after

@@ -215,3 +215,49 @@ def food_mix(rows: list[dict[str, Any]], foods: list[str]) -> str:
     """Short count of stops per food, such as "2 Hoagie · 1 Water Ice"."""
     counts = food_counts(rows)
     return " · ".join(f"{counts[food]} {food}" for food in foods if counts.get(food))
+
+
+# One fixed color per food, so a food keeps its color whatever else is
+# picked. All are dark enough for white text (at least 4.5:1 contrast).
+FOOD_COLORS: dict[str, str] = {
+    "Philly Cheesesteak": "#2C629B",  # blue
+    "Roast Pork Sandwich": "#B04A17",  # rust
+    "Hoagie": "#2E7D46",  # green
+    "Philadelphia Soft Pretzel": "#7A6400",  # mustard
+    "Tomato Pie": "#6B3FA0",  # purple
+    "Scrapple": "#0F6F78",  # teal
+    "Water Ice": "#B0346A",  # raspberry
+}
+OTHER_FOOD_COLOR = "#5A5A5A"
+# Stops that serve more than one of the chosen foods.
+MULTI_FOOD_COLOR = "#3A3335"  # charcoal
+MULTI_FOOD_RING = "#E0A526"  # gold outline on map markers and badges
+
+
+def stop_foods(row: dict[str, Any]) -> list[str]:
+    """The chosen foods this stop serves: its own food, then any others."""
+    foods = [row[FOOD_COLUMN]] if row.get(FOOD_COLUMN) else []
+    also = str(row.get(OTHER_FOODS_COLUMN) or "")
+    foods += [food.strip() for food in also.split(",") if food.strip()]
+    return foods
+
+
+def serves_several(row: dict[str, Any]) -> bool:
+    return len(stop_foods(row)) > 1
+
+
+def food_color(food: str) -> str:
+    return FOOD_COLORS.get(food, OTHER_FOOD_COLOR)
+
+
+def stop_color(row: dict[str, Any]) -> str:
+    """Hex color for a stop: its food's color, or charcoal if it serves several."""
+    if serves_several(row):
+        return MULTI_FOOD_COLOR
+    return food_color(row.get(FOOD_COLUMN, ""))
+
+
+def rgb(hex_color: str) -> list[int]:
+    """``"#2C629B"`` -> ``[44, 98, 155]`` for map layers."""
+    value = hex_color.lstrip("#")
+    return [int(value[index : index + 2], 16) for index in (0, 2, 4)]
