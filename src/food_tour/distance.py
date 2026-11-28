@@ -109,19 +109,62 @@ def leading_points(
     return points
 
 
+# "Close to each other" tours try each of this many top restaurants (or
+# chains) as the first stop and keep the best group.
+ANCHOR_CANDIDATES = 10
+SCORE_COLUMN = "recommendation score"
+
+
+def group_value(
+    chosen: list[dict[str, Any]], rank_of: dict[int, int]
+) -> tuple[int, float, int]:
+    """How good a candidate tour is: a higher combined recommendation score,
+    then more stops, then better ranks (a smaller sum of positions).
+
+    Adding a stop always raises the combined score, so a full tour usually
+    wins, but a few strong stops can beat more weak ones. ``rank_of`` maps
+    ``id(row)`` to the row's position in the ranking."""
+    total = sum(float(row.get(SCORE_COLUMN) or 0.0) for row in chosen)
+    return round(total, 6), len(chosen), -sum(rank_of[id(row)] for row in chosen)
+
+
+def anchor_positions(
+    ranked: list[dict[str, Any]],
+    key_of: Callable[[dict[str, Any]], Hashable],
+    count: int,
+) -> list[int]:
+    """Positions of the best-ranked row of the first ``count`` distinct keys."""
+    seen: set[Hashable] = set()
+    positions: list[int] = []
+    for position, row in enumerate(ranked):
+        if len(positions) >= count:
+            break
+        key = key_of(row)
+        if key not in seen:
+            seen.add(key)
+            positions.append(position)
+    return positions
+
+
 def select_close_together(
     ranked: list[dict[str, Any]],
     max_miles: float,
     max_stops: int | None = None,
     group_key: Callable[[dict[str, Any]], Hashable] | None = None,
     reference_count: int = 10,
+    anchor_count: int = ANCHOR_CANDIDATES,
 ) -> list[dict[str, Any]]:
-    """Greedily pick top spots that are all within ``max_miles`` of each other.
+    """Pick top spots that are all within ``max_miles`` of each other.
 
-    Restaurants are considered in ranking order. A restaurant joins the tour
-    only if it is within ``max_miles`` of every stop already chosen, so the
-    largest gap between any two stops never exceeds the limit. The top-ranked
-    restaurant is always the first stop, and distances are reported from it.
+    Each of the top ``anchor_count`` restaurants (or groups) is tried as the
+    first stop. From there, the rest are considered in ranking order, and a
+    restaurant joins only if it is within ``max_miles`` of every stop already
+    chosen, so the largest gap between any two stops never exceeds the
+    limit. The tour kept has the highest combined recommendation score, then
+    the most stops, then the best ranks; ties go to the better-ranked first
+    stop. This keeps one highly ranked outlier far from everything
+    else from pulling the whole tour to its neighborhood. Stops come back in
+    ranking order, with distances from the best-ranked one.
 
     When ``group_key`` is given (for example, a chain name), each group
     contributes at most one stop, considered at the rank of its best location.
@@ -130,14 +173,49 @@ def select_close_together(
     reference is the best location of each of the next ``reference_count``
     groups.
     """
+    if not ranked:
+        return []
     groups: dict[Hashable, list[dict[str, Any]]] = {}
     if group_key is not None:
         for row in ranked:
             groups.setdefault(group_key(row), []).append(row)
+    key_of = group_key or id
+    # A chain counts at the rank of its best location, whichever is shown.
+    first_position: dict[Hashable, int] = {}
+    for position, row in enumerate(ranked):
+        first_position.setdefault(key_of(row), position)
+    rank_of = {id(row): first_position[key_of(row)] for row in ranked}
 
+    best: list[dict[str, Any]] = []
+    best_value: tuple[int, float, int] | None = None
+    for anchor in anchor_positions(ranked, key_of, max(1, anchor_count)):
+        order = [ranked[anchor], *ranked[:anchor], *ranked[anchor + 1 :]]
+        chosen = _grow(
+            ranked, order, max_miles, max_stops, group_key, groups, reference_count
+        )
+        value = group_value(chosen, rank_of)
+        if best_value is None or value > best_value:
+            best, best_value = chosen, value
+    if not best:
+        return []
+    best = sorted(best, key=lambda row: rank_of[id(row)])
+    origin = _coordinates(best[0])
+    return [_with_distance(row, origin) for row in best]
+
+
+def _grow(
+    ranked: list[dict[str, Any]],
+    order: list[dict[str, Any]],
+    max_miles: float,
+    max_stops: int | None,
+    group_key: Callable[[dict[str, Any]], Hashable] | None,
+    groups: dict[Hashable, list[dict[str, Any]]],
+    reference_count: int,
+) -> list[dict[str, Any]]:
+    """Greedy close-together tour that considers restaurants in ``order``."""
     chosen: list[dict[str, Any]] = []
     used: set[Hashable] = set()
-    for row in ranked:
+    for row in order:
         if max_stops is not None and len(chosen) >= max_stops:
             break
         if group_key is None:
@@ -166,10 +244,7 @@ def select_close_together(
             ranked, group_key, key, reference_count
         )
         chosen.append(closest_to(fitting, points))
-    if not chosen:
-        return []
-    origin = _coordinates(chosen[0])
-    return [_with_distance(row, origin) for row in chosen]
+    return chosen
 
 
 def max_pairwise_miles(rows: list[dict[str, Any]]) -> float:
