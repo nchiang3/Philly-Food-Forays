@@ -20,6 +20,7 @@ Our goal is to use machine learning to identify restaurants with positive custom
 | `scripts/build_food_sentiment.py` | Finds signature-food mentions, predicts sentence-level sentiment, and creates restaurant-food summaries. |
 | `src/food_tour/data_access.py` | Validates uploaded restaurant, review, and food-sentiment files. |
 | `src/food_tour/food_matching.py` | Normalizes review text and matches the seven supported foods, aliases, and misspellings. |
+| `src/food_tour/multi_food.py` | Builds tours that mix several foods: ranks each food on its own, takes turns between them, and labels each stop's food. |
 | `src/food_tour/ranking.py` | Scores restaurants using sentiment and food-specific and overall review volume. |
 | `src/food_tour/route.py` | Orders tour stops into a short walking route, measures each leg, and builds the map data and Google Maps links. |
 | `src/food_tour/walking.py` | Fetches street walking routes, distances, and times from the free FOSSGIS OSRM server, with a straight-line fallback. |

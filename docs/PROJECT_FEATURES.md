@@ -94,7 +94,8 @@ The app currently provides:
   side by side, and each one's sub-controls (day, start and end time;
   distance mode, maximum miles, number of stops or starting point) appear
   inside its own half of the panel when its toggle is on
-- Selection from the seven supported foods
+- Selection from the seven supported foods, one at a time by default, or
+  several at once with the "Select multiple" toggle (see below)
 - Open-business filtering
 - Readable weekly opening hours from the Yelp business dataset
 - Optional visit-window filtering that includes restaurants open at any point
@@ -116,6 +117,41 @@ Uploaded files are session inputs and are not committed to GitHub.
 Opening hours reflect the Yelp Open Dataset snapshot rather than live business
 hours, and businesses without recorded hours are omitted when visit filtering
 is enabled.
+
+## Tours with several foods
+
+The "Select multiple" toggle under the food picker in step 1 swaps the
+single-food dropdown for a multi-select, starting with the food already
+chosen. `src/food_tour/multi_food.py` builds the tour:
+
+- Each food is ranked on its own with the usual score, because the score's
+  shrinkage prior and volume terms compare a restaurant only with the other
+  places serving the same food. Scores for different foods are therefore not
+  compared with each other.
+- The foods take turns, in the order they were picked: the best spot for each
+  food, then the second best for each, and so on. The first stops of the tour,
+  the alternates, and the full ranking table all follow this order, so every
+  food gets stops before any food gets a second one.
+- A restaurant that matches more than one chosen food is listed once, for the
+  food it reached first, and its "also matches" column and "Why this stop"
+  reasons name the others.
+- "Close to each other" also takes turns: on each food's turn, its best spot
+  within the distance limit of every stop already chosen joins the tour. A
+  food with nothing nearby drops out and the others keep going. One location
+  per chain and a restaurant used once across foods still apply.
+- "Close to a starting point", the visit window, opening-hours ordering, and
+  tour edits work as for one food. Changing the chosen foods resets the edits,
+  just as changing the single food does.
+- A warning appears in step 1 and Stop details when a chosen food has no
+  matches, or has none of the tour's stops (for example, three foods and two
+  stops), alongside the existing fewer-stops warning.
+- Every later step labels each stop's food: tags on the step 1 and map stop
+  lists, the map tooltips, a "For the ..." tag and per-food rank on each Stop
+  details card, a food column in the ranking and itinerary tables, a "Food:"
+  line per stop in the PDF, Word, calendar, and email exports (titled "Philly
+  food tour: ..."), and per-food priors and tags in Model explained. Review
+  highlights summarize each stop's own food and still read the review file
+  once.
 
 ## Distance filtering between top locations
 

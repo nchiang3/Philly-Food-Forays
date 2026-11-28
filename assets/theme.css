@@ -181,6 +181,23 @@
     vertical-align: 0.1em;
 }
 
+/* Which food a stop is for, on tours of several foods */
+.tour-row-food,
+.mx-bar-food {
+    color: #2c4f75;
+    background: #e6eef7;
+}
+
+.mx-bar-food {
+    /* Its own line under the name, so long names can't hide it. */
+    display: table;
+    margin-top: 0.1rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
 .tour-row-warn {
     color: #8a4b1f;
     background: #fff1e6;
@@ -673,4 +690,8 @@
     .st-key-tour-step-bar [data-testid="stHorizontalBlock"] {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+}
+
+.stop-food-tag {
+    margin-inline-start: 0;
 }

@@ -38,8 +38,21 @@ from food_tour.chains import (  # noqa: E402
     select_close_together_one_per_chain,
 )
 from food_tour.food_matching import FOOD_ALIASES  # noqa: E402
+from food_tour.multi_food import (  # noqa: E402
+    FOOD_COLUMN,
+    OTHER_FOODS_COLUMN,
+    coverage_message,
+    edits_key,
+    food_counts,
+    food_mix,
+    food_ranks,
+    foods_label,
+    interleave,
+    rank_foods,
+    select_close_together_by_food,
+)
 from food_tour.hours import WEEKDAYS  # noqa: E402
-from food_tour.ranking import HOURS_JSON_COLUMN, rank_restaurants  # noqa: E402
+from food_tour.ranking import HOURS_JSON_COLUMN  # noqa: E402
 from food_tour.restrooms import RESTROOM_RADIUS_MILES, nearby_restrooms  # noqa: E402
 from food_tour.route import (  # noqa: E402
     CUMULATIVE_COLUMN,
@@ -56,7 +69,7 @@ from food_tour.route import (  # noqa: E402
     route_points,
 )
 from food_tour.review_highlights import (  # noqa: E402
-    collect_food_reviews,
+    collect_reviews_by_food,
     summarize_food_reviews,
 )
 from food_tour.stop_details import (  # noqa: E402
@@ -108,6 +121,24 @@ STATS_STEP = 4
 MODEL_STEP = 5
 CLOSE_TOGETHER = "Close to each other"
 NEAR_START = "Close to a starting point"
+FOOD_CHOICES = list(FOOD_ALIASES)
+
+# True when the person picked more than one food; set once the foods are read.
+multi_food_tour = False
+
+
+def sync_food_choice() -> None:
+    """Carry the food over when switching between one food and several."""
+    if st.session_state.get("multi_food"):
+        current = st.session_state.get("selected_food") or FOOD_CHOICES[0]
+        st.session_state["selected_foods"] = [current]
+    else:
+        chosen = st.session_state.get("selected_foods") or [FOOD_CHOICES[0]]
+        st.session_state["selected_food"] = chosen[0]
+
+
+def row_food(row: dict, fallback: str) -> str:
+    return row.get(FOOD_COLUMN) or fallback
 
 
 def change_step(step: int) -> None:
@@ -138,7 +169,7 @@ def restaurant_key(row, one_per_chain):
 
 
 def tour_edits(food: str) -> TourEdits:
-    """This session's edits to the tour; a new food search starts fresh."""
+    """This session's edits to the tour; a new food choice starts fresh."""
     edits = st.session_state.get("tour_edits")
     if edits is None or edits.food != food:
         edits = TourEdits(food=food)
@@ -204,6 +235,8 @@ def stop_row_html(row: dict, number=None, note: str | None = None) -> str:
         else ""
     )
     tags = ""
+    if multi_food_tour and row.get(FOOD_COLUMN):
+        tags += f'<span class="tour-row-tag tour-row-food">{escape(row[FOOD_COLUMN])}</span>'
     if row.get(ADDED_COLUMN):
         tags += '<span class="tour-row-tag">Added by you</span>'
     if note:
@@ -368,6 +401,11 @@ def show_tour_map(
         {**marker, "color": START_COLOR if marker["is_start"] else ROUTE_COLOR}
         for marker in map_markers(route_rows, start, start_label)
     ]
+    if multi_food_tour:
+        stop_markers = [marker for marker in markers if not marker["is_start"]]
+        for marker, row in zip(stop_markers, route_rows):
+            if row.get(FOOD_COLUMN):
+                marker["title"] += f" · {row[FOOD_COLUMN]}"
     view = map_view(
         [(row["latitude"], row["longitude"]) for row in markers]
         + [(latitude, longitude) for longitude, latitude in path]
@@ -491,24 +529,29 @@ def show_restroom_details(restroom: dict) -> None:
         st.markdown(f"[{source_label}]({restroom['source']})")
 
 
-def load_review_highlights(review_file, business_ids: list[str], food: str) -> None:
-    """Stream the review file for stops not yet summarized this session."""
+def load_review_highlights(review_file, rows: list[dict], food: str) -> None:
+    """Stream the review file once for stops not yet summarized this session.
+
+    Each stop is summarized for its own food, so a tour of several foods
+    still reads the file only once.
+    """
     cache = st.session_state.setdefault("review_highlights", {})
-    missing = [
-        business_id
-        for business_id in business_ids
-        if (review_file.file_id, food, business_id) not in cache
-    ]
+    missing: dict[str, list[str]] = {}
+    for row in rows:
+        stop_food = row_food(row, food)
+        if (review_file.file_id, stop_food, row["business_id"]) not in cache:
+            missing.setdefault(stop_food, []).append(row["business_id"])
     if not missing:
         return
     with st.spinner(
         "Reading the review file for these stops (this can take a minute)..."
     ):
-        found = collect_food_reviews(review_file, missing, food)
-    for business_id, reviews in found.items():
-        cache[(review_file.file_id, food, business_id)] = summarize_food_reviews(
-            reviews, food
-        )
+        found = collect_reviews_by_food(review_file, missing)
+    for stop_food, reviews_by_id in found.items():
+        for business_id, reviews in reviews_by_id.items():
+            cache[(review_file.file_id, stop_food, business_id)] = (
+                summarize_food_reviews(reviews, stop_food)
+            )
 
 
 def cached_review_highlights(review_file, business_id: str, food: str):
@@ -550,7 +593,7 @@ def show_stop_details(
     route_rows: list[dict],
     skipped: list[dict],
     rank_by_id: dict[str, int],
-    total_matches: int,
+    total_matches,
     food: str,
     restaurants_by_id: dict[str, dict],
     planned_window: tuple | None,
@@ -574,10 +617,11 @@ def show_stop_details(
     if review_file is None:
         st.info(
             "Upload the optional review JSONL on the Instructions step to see "
-            f"what reviewers say about each stop's {food}."
+            "what reviewers say about each stop's "
+            f"{'food' if multi_food_tour else food}."
         )
     elif st.button("Summarize reviews for these stops", type="primary"):
-        load_review_highlights(review_file, [row["business_id"] for row in tour], food)
+        load_review_highlights(review_file, tour, food)
 
     cards = [
         (position, row, visit, True)
@@ -594,6 +638,11 @@ def show_stop_details(
                 else f"{row['name']} (not on the map)"
             )
             st.markdown(f"#### {heading}")
+            if multi_food_tour:
+                st.html(
+                    '<span class="tour-row-tag tour-row-food stop-food-tag">'
+                    f"For the {escape(row_food(row, food))}</span>"
+                )
             info_column, why_column = st.columns([2, 3], gap="large")
             with info_column:
                 st.markdown(f"📍 {address or 'Address unavailable'}")
@@ -626,9 +675,10 @@ def show_stop_details(
                     distance_start_label,
                 )
                 st.markdown("\n".join(f"- {reason}" for reason in reasons))
+                stop_food = row_food(row, food)
                 show_review_highlights(
-                    cached_review_highlights(review_file, row["business_id"], food),
-                    food,
+                    cached_review_highlights(review_file, row["business_id"], stop_food),
+                    stop_food,
                 )
 
 
@@ -732,7 +782,7 @@ def show_plan_exports(plan_inputs: dict) -> None:
 
 
 def show_model_explained(
-    ranked: list[dict],
+    ranked_by_food: dict[str, list[dict]],
     tour_stops: list[dict],
     food: str,
     restaurant_count: int,
@@ -754,20 +804,28 @@ def show_model_explained(
     st.html(model_explained.ranking_intro_html())
     with st.container(key="model-formula"):
         st.latex(model_explained.SCORE_LATEX)
+    priors = {
+        name: model_explained.prior_positive_share(rows)
+        for name, rows in ranked_by_food.items()
+    }
     st.html(
         model_explained.ranking_terms_html(
-            model_explained.prior_positive_share(ranked), food
+            priors if len(priors) > 1 else next(iter(priors.values()), None), food
         )
     )
+    # Volume terms are scaled within each food's own pool.
     components = {
-        item["business_id"]: item for item in model_explained.score_components(ranked)
+        (name, item["business_id"]): {**item, "food": name}
+        for name, rows in ranked_by_food.items()
+        for item in model_explained.score_components(rows)
     }
+    first_food = next(iter(ranked_by_food), food)
     st.html(
         model_explained.breakdown_html(
             [
-                components[row["business_id"]]
+                components[key]
                 for row in tour_stops
-                if row["business_id"] in components
+                if (key := (row_food(row, first_food), row["business_id"])) in components
             ],
             food,
         )
@@ -870,7 +928,8 @@ with content, st.container(key="instructions-panel"):
 
     st.header("Instructions")
     st.markdown(
-        "1. **Plan your tour.** Pick a Philly food and set your visit, distance, and stop preferences, "
+        "1. **Plan your tour.** Pick a Philly food, or turn on **Select multiple** to mix several, "
+        "and set your visit, distance, and stop preferences, "
         "then remove picks or add alternates to make the tour your own.\n"
         "2. **Preview the map.** Explore the walking route, reorder, remove, or add stops, "
         "and return to the planner to adjust it. Every later step follows your edits.\n"
@@ -933,13 +992,37 @@ with content, st.container(key="planning-panel"):
     with st.container(border=True):
         st.markdown("**Tune your search**")
         st.caption(
-            "Pick a food, then adjust the filters. Matches update as you go."
+            "Pick a food, or several, then adjust the filters. Matches update "
+            "as you go."
         )
 
         basics_food, basics_reviews, basics_toggles = st.columns([2, 2, 1.6])
-        selected_food = basics_food.selectbox(
-            "Which Philadelphia food?", list(FOOD_ALIASES)
-        )
+        with basics_food:
+            if st.session_state.get("multi_food"):
+                selected_foods = st.multiselect(
+                    "Which Philadelphia foods?",
+                    FOOD_CHOICES,
+                    key="selected_foods",
+                    placeholder="Choose one or more foods",
+                    help=(
+                        "The tour takes turns between your foods, best spots "
+                        "first, in the order you pick them."
+                    ),
+                )
+            else:
+                selected_foods = [
+                    st.selectbox(
+                        "Which Philadelphia food?", FOOD_CHOICES, key="selected_food"
+                    )
+                ]
+            st.toggle(
+                "Select multiple",
+                key="multi_food",
+                on_change=sync_food_choice,
+                help="Mix several foods, such as cheesesteaks and water ice, on one tour.",
+            )
+        multi_food_tour = len(selected_foods) > 1
+        selected_food = foods_label(selected_foods) or "food"
         minimum_mentions = basics_reviews.slider(
             "Minimum matching food reviews", 1, 100, 5
         )
@@ -1024,21 +1107,38 @@ with distance_panel, st.container(border=True, key="distance-filters"):
         disabled=not (filter_by_distance and distance_mode == NEAR_START),
     )
 
-ranked = rank_restaurants(
+ranked_by_food = rank_foods(
     restaurants,
     food_sentiment,
-    selected_food,
+    selected_foods,
     minimum_mentions,
     open_only,
     visit_day if filter_by_visit else None,
     visit_start_time if filter_by_visit else None,
     visit_end_time if filter_by_visit else None,
 )
+# One food: that food's ranking. Several: the foods take turns, best first.
+ranked = interleave(ranked_by_food)
 
 filtered = ranked
 if filter_by_distance:
     limit_label = f"{max_miles:g} mile" + ("" if max_miles == 1 else "s")
-    if distance_mode == CLOSE_TOGETHER and one_per_chain:
+    if distance_mode == CLOSE_TOGETHER and multi_food_tour:
+        filtered = select_close_together_by_food(
+            ranked_by_food,
+            max_miles,
+            max_stops,
+            group_key=row_chain_key if one_per_chain else None,
+        )
+        if one_per_chain:
+            locations: dict = {}
+            for row in ranked:
+                locations[row_chain_key(row)] = locations.get(row_chain_key(row), 0) + 1
+            filtered = [
+                {**row, CHAIN_LOCATIONS_COLUMN: locations.get(row_chain_key(row), 1)}
+                for row in filtered
+            ]
+    elif distance_mode == CLOSE_TOGETHER and one_per_chain:
         filtered = select_close_together_one_per_chain(ranked, max_miles, max_stops)
     elif distance_mode == CLOSE_TOGETHER:
         filtered = select_close_together(ranked, max_miles, max_stops)
@@ -1055,18 +1155,31 @@ if filter_by_distance and distance_mode == CLOSE_TOGETHER:
     pool = collapse_chains(ranked) if one_per_chain else ranked
 else:
     pool = filtered
-rank_by_id = {row["business_id"]: rank for rank, row in enumerate(pool, start=1)}
-edits = tour_edits(selected_food)
+# Ranks count within each stop's own food, so they match its score.
+rank_by_id = food_ranks(pool)
+total_matches = food_counts(pool) if multi_food_tour else len(pool)
+edits = tour_edits(edits_key(selected_foods))
 tour_stops = apply_edits(filtered[:max_stops], pool, edits)
+food_coverage = coverage_message(selected_foods, ranked_by_food, tour_stops)
 if active_step == 1:
     with content:
         st.subheader("Restaurant preview")
+        mix = f" ({food_mix(tour_stops, selected_foods)})" if multi_food_tour else ""
         st.caption(
-            f"{len(tour_stops):,} tour picks · {len(filtered):,} matching restaurants. "
-            "Remove a pick, or add an alternate or any other match, to make the "
-            "tour your own."
+            f"{len(tour_stops):,} tour picks{mix} · {len(filtered):,} matching "
+            "restaurants. Remove a pick, or add an alternate or any other match, "
+            "to make the tour your own."
         )
-        if pool:
+        if multi_food_tour:
+            st.caption(
+                "Your foods take turns on the tour, best spots first. Each "
+                "score compares a restaurant with the others for the same food."
+            )
+        if food_coverage and pool:
+            st.warning(food_coverage)
+        if not selected_foods:
+            st.info("Choose at least one food to see matching restaurants.")
+        elif pool:
             show_restaurant_preview(tour_stops, pool, one_per_chain, edits)
         else:
             st.info("No restaurants match your filters.")
@@ -1175,7 +1288,8 @@ if active_step == 2:
                     show_restroom_details(selected_restroom)
                 st.subheader("Stops")
                 for row in route_rows:
-                    st.text(f"{row[order_column]}. {row['name']}")
+                    food_note = f" · {row[FOOD_COLUMN]}" if multi_food_tour else ""
+                    st.text(f"{row[order_column]}. {row['name']}{food_note}")
             if walking is not None:
                 st.caption(
                     "The map line, miles, and minutes follow walkable streets and "
@@ -1219,13 +1333,15 @@ if active_step == STOP_DETAILS_STEP:
                 shortfall = stop_shortfall_message(max_stops, len(filtered))
                 if shortfall:
                     st.warning(shortfall)
+            if food_coverage:
+                st.warning(food_coverage)
             if not edits.is_empty:
                 st.caption(f"Showing your edited tour ({edits.summary()}).")
             show_stop_details(
                 route_rows,
                 skipped,
                 rank_by_id,
-                len(pool),
+                total_matches,
                 selected_food,
                 {row["business_id"]: row for row in restaurants},
                 (
@@ -1250,7 +1366,7 @@ if active_step == STOP_DETAILS_STEP:
                     route_rows=route_rows,
                     skipped=skipped,
                     rank_by_id=rank_by_id,
-                    total_matches=len(pool),
+                    total_matches=total_matches,
                     food=selected_food,
                     restaurants_by_id={row["business_id"]: row for row in restaurants},
                     planned_window=planned_window,
@@ -1276,6 +1392,15 @@ if active_step == STATS_STEP:
 
         st.subheader("Restaurant rankings")
         st.caption(f"Showing {len(filtered):,} matching restaurants")
+        if multi_food_tour:
+            per_food = food_counts(filtered)
+            st.caption(
+                "By food: "
+                + " · ".join(f"{per_food.get(name, 0):,} {name}" for name in selected_foods)
+                + ". Each food is ranked on its own, and the list takes turns "
+                "between them. A restaurant that matches several of your foods "
+                f"is listed once; '{OTHER_FOODS_COLUMN}' names the others."
+            )
         chain_count = merged_chain_count(filtered) if one_per_chain else 0
         if chain_count:
             chain_label = "1 chain is shown once" if chain_count == 1 else (
@@ -1291,7 +1416,13 @@ if active_step == STATS_STEP:
         if filter_by_distance and filtered:
             if distance_mode == CLOSE_TOGETHER:
                 st.caption(
-                    f"Picked in ranking order, keeping each spot only if it is within "
+                    (
+                        "Picked with your foods taking turns, each food's best "
+                        "spots first"
+                        if multi_food_tour
+                        else "Picked in ranking order"
+                    )
+                    + f", keeping each spot only if it is within "
                     f"{limit_label} of every spot already chosen. The farthest "
                     f"two stops are {max_pairwise_miles(filtered):.2f} miles apart. "
                     f"Distances are straight-line from the #1 spot; walking routes "
@@ -1322,8 +1453,20 @@ if active_step == STATS_STEP:
                 "window. Hours come from the Yelp Open Dataset; businesses with "
                 "missing hours are excluded."
             )
+        ranking_rows = filtered[:500]
+        if multi_food_tour:
+            # Show each restaurant's food right after its name.
+            ranking_rows = [
+                {
+                    "name": row["name"],
+                    FOOD_COLUMN: row.get(FOOD_COLUMN),
+                    OTHER_FOODS_COLUMN: row.get(OTHER_FOODS_COLUMN),
+                    **row,
+                }
+                for row in ranking_rows
+            ]
         st.dataframe(
-            filtered[:500],
+            ranking_rows,
             width="stretch",
             hide_index=True,
             column_config={
@@ -1333,6 +1476,11 @@ if active_step == STATS_STEP:
                 DISTANCE_COLUMN: st.column_config.NumberColumn(format="%.2f mi"),
                 HOURS_JSON_COLUMN: None,
                 "business_id": None,
+                **(
+                    {}
+                    if multi_food_tour
+                    else {FOOD_COLUMN: None, OTHER_FOODS_COLUMN: None}
+                ),
             },
         )
         st.caption(
@@ -1348,6 +1496,8 @@ if active_step == STATS_STEP:
                 table_columns.insert(table_columns.index(CUMULATIVE_COLUMN), WALK_MINUTES_COLUMN)
             if any(DISTANCE_COLUMN in row for row in table_rows):
                 table_columns.append(DISTANCE_COLUMN)
+            if multi_food_tour:
+                table_columns.insert(table_columns.index("name") + 1, FOOD_COLUMN)
 
             st.dataframe(
                 [{column: row.get(column) for column in table_columns} for row in table_rows],
@@ -1432,7 +1582,7 @@ if active_step == STATS_STEP:
 if active_step == MODEL_STEP:
     with content:
         show_model_explained(
-            ranked,
+            ranked_by_food,
             (route_rows + skipped) or tour_stops,
             selected_food,
             len(restaurants),
