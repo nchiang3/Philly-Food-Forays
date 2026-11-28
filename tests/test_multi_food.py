@@ -132,6 +132,28 @@ class CloseTogetherByFoodTests(unittest.TestCase):
         self.assertEqual([row["business_id"] for row in tour], ["h1", "w1", "h2", "h3"])
         self.assertEqual(tour[0]["miles from start"], 0.0)
 
+    def test_outlier_at_the_top_does_not_anchor_the_tour(self) -> None:
+        def scored(business_id, food, score, latitude, longitude):
+            return {**stop(business_id, food, latitude, longitude), "recommendation score": score}
+
+        by_food = {
+            "Tomato Pie": [
+                scored("manayunk", "Tomato Pie", 90, 40.0260, -75.2240),
+                scored("pie2", "Tomato Pie", 85, 39.9380, -75.1580),
+            ],
+            "Water Ice": [
+                scored("ice1", "Water Ice", 80, 39.9390, -75.1570),
+                scored("ice2", "Water Ice", 75, 39.9370, -75.1590),
+            ],
+        }
+        tour = select_close_together_by_food(by_food, 1.0, 3)
+        # Ties go to the better-ranked first stop in the turn-taking list.
+        self.assertEqual(
+            [row["business_id"] for row in tour], ["ice1", "pie2", "ice2"]
+        )
+        # Covering every food comes first.
+        self.assertEqual({row[FOOD_COLUMN] for row in tour}, {"Tomato Pie", "Water Ice"})
+
     def test_restaurant_used_once_across_foods(self) -> None:
         by_food = {
             "Hoagie": [stop("both", "Hoagie"), stop("h2", "Hoagie")],

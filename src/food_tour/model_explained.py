@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .chains import REFERENCE_COUNT
+from .distance import ANCHOR_CANDIDATES
 from .multi_food import food_color
 from .ranking import (
     FOOD_REVIEW_SHARE_COLUMN,
@@ -157,7 +158,7 @@ def data_source_html() -> str:
 
 PIPELINE = (
     ("1", "Filter", "Stream Yelp JSON; keep Philadelphia restaurants, bakeries, delis, pretzel and water-ice shops"),
-    ("2", "Match foods", "Find the 7 signature foods with aliases and conservative fuzzy matching"),
+    ("2", "Match foods", "Find the 7 signature foods with aliases and conservative fuzzy matching, then drop comparisons and look-alike dishes"),
     ("3", "Score sentences", "TF-IDF + logistic regression labels each food sentence negative, neutral or positive"),
     ("4", "Aggregate", "Count positive, neutral and negative mentions per business and food"),
     ("5", "Rank", "Shrunk sentiment, log-scaled volume and food specialty give one score per restaurant"),
@@ -222,7 +223,7 @@ def ranking_intro_html() -> str:
 <section class="mx-card mx-ranking">
   <h3>Recommendation score</h3>
   <p>Each restaurant that matches the search gets a 0-100 score built from three parts. The
-  pool for the prior and the maximums is the set of restaurants that pass the current filters
+  pool for the prior and the volume maximum is the set of restaurants that pass the current filters
   (food, minimum reviews, open-only and visit window).</p>
   <div class="mx-weights" role="img" aria-label="Score weights: {_percent(SENTIMENT_WEIGHT)} sentiment, {_percent(FOOD_REVIEW_VOLUME_WEIGHT)} food review volume, {_percent(FOOD_SPECIALTY_WEIGHT)} food specialty">
     {"".join(f'<span class="mx-seg-{key}" style="flex: {weight}">{_percent(weight)} {escape(label)}</span>' for key, label, weight in SEGMENTS)}
@@ -357,13 +358,18 @@ DECISIONS = (
         "Straight lines understate walks by about 20-40%, which the app notes.",
     ),
     (
-        "Greedy \"close to each other\" selection",
-        "Walk the ranking in order and keep a restaurant only if it is within the limit of every "
-        "stop already chosen. The #1 restaurant always anchors the tour.",
-        "Guarantees the largest gap never exceeds the limit, keeps the highest-ranked places, "
-        "and is instant.",
-        "A strong outlier, like a top cheesesteak far from the center, can pull the tour away "
-        "from denser areas. Trying several anchors is on the roadmap.",
+        "\"Close to each other\" selection from several starting stops",
+        f"Try each of the top {ANCHOR_CANDIDATES} restaurants as the first stop. From each one, walk "
+        "the ranking in order and keep a restaurant only if it is within the limit of every stop "
+        "already chosen. Keep the group with the highest combined recommendation score (with "
+        "several foods, the group that covers the most foods first).",
+        "Guarantees the largest gap never exceeds the limit and still favors top-ranked places, "
+        "but one strong outlier, such as a top tomato pie bakery in Manayunk, no longer drags the "
+        "whole tour to a neighborhood with nothing else nearby. It takes a few hundredths of a "
+        "second.",
+        "The #1 restaurant may not be on the tour when a denser group scores higher overall; "
+        "add it back with the tour editor. Each start is still built greedily, so the best "
+        "possible group is not guaranteed.",
     ),
     (
         "Fewer-stops warning",
@@ -451,8 +457,8 @@ def limitations_html() -> str:
       measure sentence-level accuracy directly.</li>
     <li>Score weights are fixed by judgement; a sensitivity check or a short user study would
       show how much the rankings depend on them.</li>
-    <li>Next up: seed "close to each other" tours from several top restaurants and schedule with
-      real walking times.</li>
+    <li>Next up: schedule visits with real walking times between stops instead of a fixed
+      minutes-per-stop pace.</li>
   </ul>
 </section>
 """

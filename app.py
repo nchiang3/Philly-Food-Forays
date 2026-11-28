@@ -55,6 +55,7 @@ from food_tour.data_access import (  # noqa: E402
     summarize_reviews,
 )
 from food_tour.distance import (  # noqa: E402
+    ANCHOR_CANDIDATES,
     DISTANCE_COLUMN,
     LANDMARKS,
     TOP_RANKED_START,
@@ -1585,17 +1586,20 @@ if active_step == STATS_STEP:
         if filter_by_distance and filtered:
             if distance_mode == CLOSE_TOGETHER:
                 st.caption(
-                    (
-                        "Picked with your foods taking turns, each food's best "
-                        "spots first"
+                    f"Each of the top {ANCHOR_CANDIDATES} restaurants was tried as "
+                    "the first stop, "
+                    + (
+                        "with your foods taking turns, each food's best spots first"
                         if multi_food_tour
-                        else "Picked in ranking order"
+                        else "adding spots in ranking order"
                     )
-                    + f", keeping each spot only if it is within "
-                    f"{limit_label} of every spot already chosen. The farthest "
-                    f"two stops are {max_pairwise_miles(filtered):.2f} miles apart. "
-                    f"Distances are straight-line from the #1 spot; walking routes "
-                    f"are usually 20-40% longer."
+                    + f" and keeping each one only if it is within {limit_label} of "
+                    "every spot already chosen. The group with the highest combined "
+                    "score is shown"
+                    + (", covering as many of your foods as possible" if multi_food_tour else "")
+                    + f". The farthest two stops are {max_pairwise_miles(filtered):.2f} "
+                    "miles apart. Distances are straight-line from the first stop listed; "
+                    "walking routes are usually 20-40% longer."
                 )
             else:
                 farthest = max(row[DISTANCE_COLUMN] for row in filtered)

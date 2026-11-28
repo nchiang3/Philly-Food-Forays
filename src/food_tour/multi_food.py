@@ -13,7 +13,15 @@ from collections.abc import Callable, Hashable
 from datetime import time
 from typing import Any
 
-from .distance import _coordinates, _with_distance, closest_to, haversine_miles
+from .distance import (
+    ANCHOR_CANDIDATES,
+    _coordinates,
+    _with_distance,
+    anchor_positions,
+    closest_to,
+    group_value,
+    haversine_miles,
+)
 from .ranking import rank_restaurants
 
 
@@ -130,6 +138,7 @@ def select_close_together_by_food(
     max_miles: float,
     max_stops: int,
     group_key: Callable[[dict[str, Any]], Hashable] | None = None,
+    anchor_count: int = ANCHOR_CANDIDATES,
 ) -> list[dict[str, Any]]:
     """Close-together tour that takes turns between foods.
 
@@ -139,12 +148,56 @@ def select_close_together_by_food(
     chain's locations that fit, the one closest on average to the chosen
     stops is used. A food with nothing left that fits drops out, and the
     other foods keep taking turns until ``max_stops`` is reached.
+
+    The first stop is tried as each of the top ``anchor_count`` restaurants
+    of the combined, turn-taking list (see :func:`interleave`), with the
+    turns starting at the next food. The tour kept covers the most foods,
+    then has the highest combined recommendation score, then the most
+    stops; ties go to the better-ranked first stop.
     """
     key_of = group_key or (lambda row: row["business_id"])
     lists = [rows for rows in ranked_by_food.values() if rows]
+    if not lists:
+        return []
+    merged = interleave({str(index): rows for index, rows in enumerate(lists)})
+    rank_of = {id(row): position for position, row in enumerate(merged)}
+    list_of = {id(row): index for index, rows in enumerate(lists) for row in rows}
+
+    best: list[dict[str, Any]] = []
+    best_value: tuple | None = None
+    for anchor in anchor_positions(merged, key_of, max(1, anchor_count)):
+        seed = merged[anchor]
+        chosen = _grow_by_food(
+            lists, max_miles, max_stops, key_of, list_of[id(seed)], seed
+        )
+        foods = len({list_of[id(row)] for row in chosen})
+        # A chain's other location can sit outside the merged list, where
+        # rows already taken for an earlier food are skipped; it ranks last.
+        ranks = {id(row): rank_of.get(id(row), len(merged)) for row in chosen}
+        value = (foods, *group_value(chosen, ranks))
+        if best_value is None or value > best_value:
+            best, best_value = chosen, value
+    if not best:
+        return []
+    origin = _coordinates(best[0])
+    return [_with_distance(row, origin) for row in best]
+
+
+def _grow_by_food(
+    lists: list[list[dict[str, Any]]],
+    max_miles: float,
+    max_stops: int,
+    key_of: Callable[[dict[str, Any]], Hashable],
+    seed_list: int,
+    seed: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Foods take turns adding their best fitting restaurant, after ``seed``
+    (a row of ``lists[seed_list]``) as the first stop."""
+    chosen: list[dict[str, Any]] = [seed]
+    used: set[Hashable] = {key_of(seed), seed["business_id"]}
+    # The turns start with the food after the seed's.
+    lists = lists[seed_list + 1 :] + lists[: seed_list + 1]
     cursors = [0] * len(lists)
-    chosen: list[dict[str, Any]] = []
-    used: set[Hashable] = set()
 
     def fits(row: dict[str, Any]) -> bool:
         return all(
@@ -181,10 +234,7 @@ def select_close_together_by_food(
                 chosen.append(pick)
                 active = True
                 break
-    if not chosen:
-        return []
-    origin = _coordinates(chosen[0])
-    return [_with_distance(row, origin) for row in chosen]
+    return chosen
 
 
 def coverage_message(

@@ -76,6 +76,43 @@ class SelectCloseTogetherTests(unittest.TestCase):
         self.assertEqual(select_close_together([], 1.0), [])
         self.assertEqual(max_pairwise_miles([]), 0.0)
 
+    def test_outlier_at_the_top_does_not_anchor_the_tour(self) -> None:
+        def scored(name, score, latitude, longitude):
+            return {**spot(name, latitude, longitude), "recommendation score": score}
+
+        ranked = [
+            scored("Roxborough Star", 90, 40.0300, -75.2200),
+            scored("South Philly A", 85, 39.9380, -75.1580),
+            scored("Roxborough Cart", 50, 40.0310, -75.2210),
+            scored("South Philly B", 84, 39.9390, -75.1570),
+            scored("South Philly C", 83, 39.9370, -75.1590),
+        ]
+        result = select_close_together(ranked, 1.0, max_stops=3)
+        self.assertEqual(
+            [row["name"] for row in result],
+            ["South Philly A", "South Philly B", "South Philly C"],
+        )
+        self.assertEqual(result[0][DISTANCE_COLUMN], 0.0)
+        # With one anchor, the old behavior: the #1 spot starts the tour.
+        anchored = select_close_together(ranked, 1.0, max_stops=3, anchor_count=1)
+        self.assertEqual(
+            [row["name"] for row in anchored], ["Roxborough Star", "Roxborough Cart"]
+        )
+
+    def test_a_few_strong_stops_can_beat_more_weak_ones(self) -> None:
+        def scored(name, score, latitude, longitude):
+            return {**spot(name, latitude, longitude), "recommendation score": score}
+
+        ranked = [
+            scored("Strong A", 90, 39.9380, -75.1580),
+            scored("Strong B", 88, 39.9390, -75.1570),
+            scored("Weak A", 30, 40.0300, -75.2200),
+            scored("Weak B", 30, 40.0310, -75.2210),
+            scored("Weak C", 30, 40.0320, -75.2200),
+        ]
+        result = select_close_together(ranked, 0.5, max_stops=3)
+        self.assertEqual([row["name"] for row in result], ["Strong A", "Strong B"])
+
 
 class StopShortfallMessageTests(unittest.TestCase):
     def test_no_message_when_enough_stops(self) -> None:

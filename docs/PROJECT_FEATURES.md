@@ -149,7 +149,9 @@ chosen. `src/food_tour/multi_food.py` builds the tour:
 - "Close to each other" also takes turns: on each food's turn, its best spot
   within the distance limit of every stop already chosen joins the tour. A
   food with nothing nearby drops out and the others keep going. One location
-  per chain and a restaurant used once across foods still apply.
+  per chain and a restaurant used once across foods still apply. Each of the
+  top 10 restaurants in the turn-taking list is tried as the first stop; the
+  tour that covers the most foods, then has the highest combined score, wins.
 - "Close to a starting point", the visit window, opening-hours ordering, and
   tour edits work as for one food. Changing the chosen foods resets the edits,
   just as changing the single food does.
@@ -192,10 +194,14 @@ ranking, so recommendation scores stay comparable with and without it.
 Distances are straight-line (haversine) miles computed from Yelp latitude and
 longitude; no routing service or API key is needed. The app offers two modes:
 
-- **Close to each other.** Restaurants are taken in ranking order, and each one
-  joins the tour only if it is within the chosen limit of every stop already
-  selected. The #1 restaurant is always the first stop, the largest gap
-  between any two stops never exceeds the limit, and a "Number of stops"
+- **Close to each other.** Each of the top 10 restaurants is tried as the
+  first stop. From each one, restaurants are taken in ranking order, and each
+  one joins the tour only if it is within the chosen limit of every stop
+  already selected. The group with the highest combined recommendation score
+  is kept, so a highly ranked outlier (for tomato pie, Marchiano's Bakery in
+  Manayunk) no longer pulls the tour to a neighborhood with nothing else
+  nearby. The largest gap between any two stops never exceeds the limit, and
+  a "Number of stops"
   slider caps the tour length (2 to 15). When fewer restaurants fit than the
   slider asks for, the app shows a warning such as "You asked for 5 stops, but
   only 3 restaurants fit your filters," with a hint to loosen the distance,
@@ -492,7 +498,7 @@ its content:
 - **Live score breakdown.** Stacked bars split each current tour stop's
   score into its sentiment, food-volume, and food-specialty points.
 - **Design decisions.** What, why, and trade-off cards for food matching,
-  the distance filter versus K-means, greedy "close to each other" selection,
+  the distance filter versus K-means, "close to each other" selection from several starting stops,
   the fewer-stops warning, opening-hours ordering, the walking order, chain
   consolidation, API-free review highlights, and the free map and restroom
   data.
@@ -512,11 +518,6 @@ from the ranking module, and HTML escaping.
   other public buildings with restrooms
 - User control over rating versus travel-distance preference
 - A compact food-tour recommendation view
-- Smarter "close to each other" seeding: try each of the top 10 restaurants as
-  the first stop and keep the group with the highest combined score. Today the
-  #1 spot anchors the tour, so a highly ranked outlier (for cheesesteaks,
-  Dalessandro's in Roxborough) pulls the tour away from denser areas such as
-  South Philadelphia.
 - Custom starting point: type an address or use the browser's location instead
   of picking a landmark
 - Load files automatically from `data/processed/` when running locally, so
