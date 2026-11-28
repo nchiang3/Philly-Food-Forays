@@ -7,11 +7,14 @@ from src.food_tour.route import (
     CUMULATIVE_COLUMN,
     LEG_COLUMN,
     WALK_MINUTES_COLUMN,
+    LONG_WALK_MILES,
     add_route_legs,
+    long_walk_message,
     map_markers,
 )
 from src.food_tour.walking import (
     FOOT_ROUTING_URL,
+    RoutingOutage,
     METERS_PER_MILE,
     USER_AGENT,
     WalkingRoute,
@@ -160,6 +163,42 @@ class LegsFromWalkingRouteTests(unittest.TestCase):
         walking = parse_walking_route(PAYLOAD, 2)
         markers = map_markers(add_route_legs(STOPS, walking=walking))
         self.assertEqual(markers[1]["leg"], "0.29 mi (6 min walk) from previous stop")
+
+
+class RoutingOutageTests(unittest.TestCase):
+    def test_skips_the_server_for_a_while_after_a_failure(self) -> None:
+        now = [100.0]
+        outage = RoutingOutage(retry_seconds=300, clock=lambda: now[0])
+        self.assertFalse(outage.active())
+        outage.record_failure()
+        self.assertTrue(outage.active())
+        now[0] += 299
+        self.assertTrue(outage.active())
+        self.assertAlmostEqual(outage.seconds_left(), 1.0)
+        now[0] += 2
+        self.assertFalse(outage.active())
+
+    def test_success_clears_it(self) -> None:
+        outage = RoutingOutage(retry_seconds=300, clock=lambda: 0.0)
+        outage.record_failure()
+        outage.record_success()
+        self.assertFalse(outage.active())
+
+
+class LongWalkMessageTests(unittest.TestCase):
+    def test_short_tours_get_no_warning(self) -> None:
+        self.assertIsNone(long_walk_message(LONG_WALK_MILES, 60, True))
+
+    def test_hint_depends_on_the_distance_filter(self) -> None:
+        off = long_walk_message(9.1, 190, False)
+        self.assertIn("about 9.1 miles, or 3 hr 10 min on foot", off)
+        self.assertIn("Turn on", off)
+        on = long_walk_message(4.0, 85, True)
+        self.assertIn("Lower the maximum distance", on)
+
+    def test_straight_line_fallback(self) -> None:
+        text = long_walk_message(5.0, None, True, straight_line=True)
+        self.assertIn("about 5.0 miles in straight lines (more on the streets).", text)
 
 
 if __name__ == "__main__":

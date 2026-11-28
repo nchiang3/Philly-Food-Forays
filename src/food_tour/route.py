@@ -20,6 +20,10 @@ WALK_MINUTES_COLUMN = "walking minutes"
 GOOGLE_MAPS_MAX_POINTS = 11
 GOOGLE_MAPS_DIRECTIONS = "https://www.google.com/maps/dir/"
 
+# A tour with more walking than this gets a warning on the map step. Three
+# miles is about an hour on foot.
+LONG_WALK_MILES = 3.0
+
 Point = tuple[float, float]
 
 
@@ -292,3 +296,31 @@ def map_view(points: list[Point]) -> dict[str, float]:
         "longitude": center_longitude,
         "zoom": round(zoom, 1),
     }
+
+
+def long_walk_message(
+    total_miles: float,
+    walking_minutes: float | None,
+    distance_filter_on: bool,
+    straight_line: bool = False,
+) -> str | None:
+    """Warn when a tour has more than :data:`LONG_WALK_MILES` of walking.
+
+    The hint depends on whether the walking-distance filter is on.
+    """
+    if total_miles <= LONG_WALK_MILES:
+        return None
+    walk = f"about {total_miles:.1f} miles"
+    if straight_line:
+        walk += " in straight lines (more on the streets)"
+    if walking_minutes is not None:
+        hours, minutes = divmod(round(walking_minutes), 60)
+        span = f"{hours} hr {minutes} min" if hours else f"{minutes} min"
+        walk += f", or {span} on foot"
+    hint = (
+        "Lower the maximum distance or the number of stops to shorten it."
+        if distance_filter_on
+        else "Turn on \"Keep top spots within walking distance\" to keep the "
+        "stops close together, or plan a ride between the far ones."
+    )
+    return f"This tour has {walk}. {hint}"

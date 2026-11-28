@@ -192,7 +192,11 @@ with the food's name in text, so color is never the only cue.
 `src/food_tour/distance.py` adds a walking-distance filter that runs after
 ranking, so recommendation scores stay comparable with and without it.
 Distances are straight-line (haversine) miles computed from Yelp latitude and
-longitude; no routing service or API key is needed. The app offers two modes:
+longitude; no routing service or API key is needed. The filter is on by
+default at 1 mile, so a first tour is walkable; with it off, the tour takes
+the top spots anywhere in the city. Any tour with more than 3 miles of walking
+gets a warning on the map step, with a hint to turn the filter on or tighten
+it. The app offers two modes:
 
 - **Close to each other.** Each of the top 10 restaurants is tried as the
   first stop. From each one, restaurants are taken in ranking order, and each
@@ -352,9 +356,12 @@ is still chosen with straight-line distances, which keeps the order instant
 and the request count to one per tour.
 
 - The server is a donated public service with a fair-use policy, so the app
-  sends a descriptive User-Agent, waits at most 10 seconds, and caches each
+  sends a descriptive User-Agent, waits at most 5 seconds, and caches each
   route for a day (`st.cache_data`), so moving sliders back and forth does
-  not resend the same request. Failed requests are not cached.
+  not resend the same request. Failed requests are not cached, but after a
+  failure the app stops asking for 5 minutes (shared by every visitor), so an
+  outage doesn't make each click wait for a timeout. Routes already cached
+  are still used during that time.
 - If the server is slow, down, or returns an unexpected answer, the app falls
   back to straight lines and straight-line miles, and shows a note that real
   walks are usually 20-40% longer.
