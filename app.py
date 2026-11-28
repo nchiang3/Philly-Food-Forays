@@ -93,7 +93,12 @@ from food_tour.multi_food import (  # noqa: E402
 )
 from food_tour.hours import WEEKDAYS  # noqa: E402
 from food_tour.ranking import HOURS_JSON_COLUMN  # noqa: E402
-from food_tour.restrooms import RESTROOM_RADIUS_MILES, nearby_restrooms  # noqa: E402
+from food_tour.restrooms import (  # noqa: E402
+    NEAREST_RESTROOM_MAX_MILES,
+    RESTROOM_RADIUS_MILES,
+    nearby_restrooms,
+    stops_without_restroom,
+)
 from food_tour.route import (  # noqa: E402
     CUMULATIVE_COLUMN,
     GOOGLE_MAPS_MAX_POINTS,
@@ -563,6 +568,11 @@ def show_tour_map(
                     {
                         **restroom,
                         **{field: escape(restroom[field]) for field in ("title", "address", "leg")},
+                        **(
+                            {"leg": escape(f"{restroom['leg']} · {restroom['near']}")}
+                            if restroom.get("near")
+                            else {}
+                        ),
                         "icon": icon,
                     }
                     for restroom in restrooms
@@ -618,6 +628,8 @@ def show_restroom_details(restroom: dict) -> None:
         if restroom["address"]:
             st.text(restroom["address"])
         st.text(restroom["leg"])
+        if restroom.get("near"):
+            st.text(restroom["near"].capitalize())
         st.text(
             f"Posted hours: {restroom['hours']}\n"
             f"Access: {restroom['accessibility']}\n"
@@ -1306,13 +1318,23 @@ if tour_stops and active_step >= 2:
         route_start_label = start_name
 
     if filter_by_visit:
-        plan = (plan_visit_order if edits.order is None else schedule_in_order)(
-            apply_order(tour_stops, edits.order),
-            visit_day,
-            visit_start_time,
-            visit_end_time,
-            minutes_per_stop,
-        )
+        if edits.order is None:
+            plan = plan_visit_order(
+                tour_stops,
+                visit_day,
+                visit_start_time,
+                visit_end_time,
+                minutes_per_stop,
+                start=route_start,
+            )
+        else:
+            plan = schedule_in_order(
+                apply_order(tour_stops, edits.order, route_start),
+                visit_day,
+                visit_start_time,
+                visit_end_time,
+                minutes_per_stop,
+            )
         scheduled = [row for row in plan if row[VISIT_ORDER_COLUMN] is not None]
         skipped = [row for row in plan if row[VISIT_ORDER_COLUMN] is None]
         ordered_stops = scheduled
@@ -1337,7 +1359,7 @@ if tour_stops and active_step >= 2:
             ordered_stops = [
                 {**row, WALK_ORDER_COLUMN: position}
                 for position, row in enumerate(
-                    apply_order(tour_stops, edits.order), start=1
+                    apply_order(tour_stops, edits.order, route_start), start=1
                 )
             ]
         walking = get_walking_route(route_points(ordered_stops, route_start))
@@ -1374,15 +1396,32 @@ if active_step == 2:
             else:
                 st.metric("Total walk (straight line)", f"{total_miles:.2f} mi")
                 path = route_path(route_rows, route_start)
-            restrooms = nearby_restrooms(path) if show_restrooms else []
+            stop_points = [(float(row["latitude"]), float(row["longitude"])) for row in route_rows]
+            restrooms = nearby_restrooms(path, stop_points) if show_restrooms else []
             if restrooms:
+                caption = (
+                    f"{len(restrooms)} restroom listings along the route or near a stop. "
+                    "Select a light-green toilet pin for details. "
+                )
+                uncovered = stops_without_restroom(restrooms, stop_points)
+                if uncovered:
+                    numbers = " and ".join(
+                        filter(None, [", ".join(map(str, uncovered[:-1])), str(uncovered[-1])])
+                    )
+                    caption += (
+                        f"Stop{'s' if len(uncovered) > 1 else ''} {numbers} "
+                        f"{'have' if len(uncovered) > 1 else 'has'} no listing within "
+                        f"{RESTROOM_RADIUS_MILES:g} mi, so the closest listing within "
+                        f"{NEAREST_RESTROOM_MAX_MILES:g} mi is shown if there is one. "
+                    )
                 st.caption(
-                    f"{len(restrooms)} nearby restroom listings. Select a light-green toilet pin for details. "
-                    "Community-mapped listings © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)."
+                    caption
+                    + "Community-mapped listings © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)."
                 )
             elif show_restrooms:
                 st.caption(
-                    f"No listed public restrooms within {RESTROOM_RADIUS_MILES:g} mi of this route."
+                    f"No listed public restrooms within {RESTROOM_RADIUS_MILES:g} mi of this "
+                    f"route or {NEAREST_RESTROOM_MAX_MILES:g} mi of any stop."
                 )
             map_panel, stops_panel = st.columns([3, 1], gap="medium")
             with map_panel:
@@ -1653,13 +1692,12 @@ if active_step == STATS_STEP:
                     st.warning(unscheduled_message(plan))
             elif filter_by_visit:
                 st.caption(
-                    f"Starting at {format_visit_time(visit_start_time)}, each next "
-                    f"stop is the one you can visit soonest: places open at the start "
-                    f"come first, and later-opening places are scheduled after they "
-                    f"open. Ties go to the place that closes sooner, then the "
-                    f"higher-ranked one. Every stop is reached before it closes and "
-                    f"before {format_visit_time(visit_end_time)}. Times are "
-                    f"approximate.{start_note}"
+                    f"Starting at {format_visit_time(visit_start_time)}, the order "
+                    f"fits as many stops as possible while they're open, then keeps "
+                    f"walking and waiting for places to open to a minimum, so the "
+                    f"route doesn't zigzag across town. Every stop is reached before "
+                    f"it closes and before {format_visit_time(visit_end_time)}. "
+                    f"Times are approximate.{start_note}"
                 )
                 unscheduled = unscheduled_message(plan)
                 if unscheduled:

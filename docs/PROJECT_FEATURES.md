@@ -250,20 +250,36 @@ The stops scheduled are the tour picked by the "Close to each other"
 filter, or otherwise the top restaurants, with a "Stops in tour" slider
 (up to 15, default 5).
 
-The plan starts at the window's start time and repeatedly picks the stop that
-can be visited soonest:
+The plan never sends anyone to a closed door, and avoids zigzagging across
+town. It schedules a few candidate orders and keeps the best one:
 
-- Restaurants open at the start come first. A restaurant that opens later is
-  scheduled once it opens, and the plan waits for it only when nothing else is
-  open.
-- Among stops available at the same time, the one that closes sooner goes
-  first, then the higher-ranked one.
+- **Soonest available:** starting at the window's start time, repeatedly pick
+  the stop that can be visited soonest. Restaurants open at the start come
+  first; one that opens later is scheduled once it opens, and the plan waits
+  for it only when nothing else is open. Ties go to the stop that closes
+  sooner, then the higher-ranked one.
+- **Soonest available, nearest first:** the same, but ties go to the stop
+  nearest the walker (tried from the landmark start, or from every possible
+  first stop). Without this, a group of places that are all open at noon
+  would be visited in rank order, which for a multi-food tour (where foods
+  take turns in the ranking) bounces between neighborhoods.
+- **Shortest walk:** the walking order described in the next section, and
+  its reverse, with the plan waiting for any stop that opens later.
+
+The winner fits the most stops in the window, then has the least walking plus
+waiting time, counting walking at about 20 minutes a mile. It can never fit
+fewer stops than the soonest-available order alone (the original rule).
+
 - Every stop must be reached before it closes and before the window ends. Each
   visit, including walking to the next stop, takes a fixed "Minutes per stop"
   (15 to 120, default 45).
 - Stops that cannot be reached in the window are listed last as "Doesn't fit
   window", with a warning suggesting fewer minutes per stop, fewer stops, or a
   later end time.
+
+On a cheesesteak plus tomato pie tour within 2 miles of a landmark, this cut
+the planned walk by 15-45% (for example 8.1 to 6.2 straight-line miles from
+City Hall on a Saturday, 11 AM to 6 PM), with the same six stops fitting.
 
 Overnight hours from the previous day count (a Sunday 8 PM–3 AM bar is open at
 1 AM on Monday). Times are approximate because walking time between stops is
@@ -272,7 +288,9 @@ with each ranked row in a hidden `hours_json` column.
 
 Unit tests in `tests/test_schedule.py` cover open-at-start ordering, waiting
 for a later opening, the closing-time and rank tie-breaks, stops that close or
-fall past the window, overnight hours, and invalid inputs.
+fall past the window, overnight hours, and invalid inputs, plus walking
+same-time stops in a line, starting near the landmark, opening hours
+outranking distance, and never fitting fewer stops than before.
 
 ## Tour map and walking route
 
@@ -284,8 +302,11 @@ with a "Stops in tour" slider (up to 15, default 5).
 **Visit order.**
 
 - When the visit day and time filter is on, the stops keep the opening-hours
-  order from the previous section, and stops that don't fit the window are
-  left off the map.
+  order from the previous section (which already weighs walking distance),
+  and stops that don't fit the window are left off the map.
+- When someone reorders stops by hand, their order is kept. A stop they add
+  afterwards is slotted in where it adds the least walking instead of being
+  tacked on at the end.
 - Otherwise the app builds a short walking route. It tries each stop as the
   first one, walks to the nearest unvisited stop each time (nearest
   neighbor), then reverses any stretch of the route that makes it shorter
@@ -325,6 +346,17 @@ street route in visiting order; hovering a marker shows the name, address,
 and leg distance and time. Walking times assume a steady pace and leave out
 time spent eating. The opening-hours schedule still uses the fixed
 "Minutes per stop" pace.
+
+**Public restrooms.** `src/food_tour/restrooms.py` combines four verified
+city venues (Philly Phlush and the Independence Visitor Center) with a bundled
+OpenStreetMap snapshot (`data/philadelphia_osm_restrooms.json`, about 100
+listings). The map shows every listing within 0.35 miles of the route line,
+plus, for any stop with nothing that close, its closest listing up to a mile
+away, so stops in thinly mapped areas still get a pin. Each pin says which
+stop it is nearest and how far, and a caption names stops with no listing
+within 0.35 miles. The OpenStreetMap data is sparse in South Philadelphia
+(only a handful of listings south of South Street), so those stops often
+show a farther pin or none. Tests are in `tests/test_restrooms.py`.
 
 **Why not an embedded Google map.** Google's embedded maps and its
 JavaScript, Directions, and Distance Matrix APIs all need a Google Cloud API
@@ -464,8 +496,9 @@ from the ranking module, and HTML escaping.
 - Geographic clustering of suitable restaurants
 - Calendar-date filtering for holidays and special closures
 - Visit-order refinements: use the street walking time between stops instead of a
-  fixed minutes-per-stop pace, and try alternative orders so a stop that closes
-  early is never crowded out
+  fixed minutes-per-stop pace
+- More restroom data for South Philadelphia, such as Free Library branches and
+  other public buildings with restrooms
 - User control over rating versus travel-distance preference
 - A compact food-tour recommendation view
 - Smarter "close to each other" seeding: try each of the top 10 restaurants as

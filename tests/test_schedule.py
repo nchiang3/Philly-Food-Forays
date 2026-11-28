@@ -109,5 +109,60 @@ class PlanVisitOrderTests(unittest.TestCase):
             plan_visit_order([], "Monday", time(12, 0), time(17, 0), 0)
 
 
+def placed(name: str, monday_hours: str, latitude: float, longitude: float) -> dict:
+    return {**stop(name, monday_hours), "latitude": latitude, "longitude": longitude}
+
+
+class GeographicVisitOrderTests(unittest.TestCase):
+    # Four places on a north-south line, ranked so rank order zigzags.
+    ALL_DAY = "0:0-0:0"
+
+    def line_stops(self) -> list[dict]:
+        return [
+            placed("South", self.ALL_DAY, 39.92, -75.16),
+            placed("North", self.ALL_DAY, 39.96, -75.16),
+            placed("Middle South", self.ALL_DAY, 39.93, -75.16),
+            placed("Middle North", self.ALL_DAY, 39.95, -75.16),
+        ]
+
+    def test_places_open_together_are_walked_in_a_line(self) -> None:
+        plan = plan_visit_order(self.line_stops(), "Monday", time(12, 0), time(18, 0), 45)
+        self.assertIn(
+            names(plan),
+            (
+                ["South", "Middle South", "Middle North", "North"],
+                ["North", "Middle North", "Middle South", "South"],
+            ),
+        )
+
+    def test_walk_begins_near_the_start(self) -> None:
+        plan = plan_visit_order(
+            self.line_stops(), "Monday", time(12, 0), time(18, 0), 45,
+            start=(39.965, -75.16),
+        )
+        self.assertEqual(names(plan), ["North", "Middle North", "Middle South", "South"])
+
+    def test_opening_hours_still_win_over_distance(self) -> None:
+        stops = self.line_stops()
+        # The far end only opens late in the window, so it must come last.
+        stops[0] = placed("South", "16:0-22:0", 39.92, -75.16)
+        plan = plan_visit_order(
+            stops, "Monday", time(12, 0), time(17, 0), 45, start=(39.915, -75.16)
+        )
+        self.assertEqual(names(plan)[-1], "South")
+        self.assertTrue(all(row[VISIT_ORDER_COLUMN] for row in plan))
+
+    def test_never_fits_fewer_stops_than_opening_hours_order(self) -> None:
+        stops = [
+            placed("Near Late", "11:0-17:0", 39.951, -75.16),
+            placed("Far Short", "11:0-12:30", 39.99, -75.16),
+            placed("Near Two", "11:0-17:0", 39.952, -75.16),
+        ]
+        # The shortest walk saves the far stop for last, after it closes.
+        plan = plan_visit_order(stops, "Monday", time(12, 0), time(15, 0), 60)
+        self.assertEqual(names(plan)[0], "Far Short")
+        self.assertEqual([row[VISIT_ORDER_COLUMN] for row in plan], [1, 2, 3])
+
+
 if __name__ == "__main__":
     unittest.main()
