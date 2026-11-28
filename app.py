@@ -69,6 +69,12 @@ from food_tour.stop_details import (  # noqa: E402
     why_picked,
 )
 from food_tour import export as plan_export  # noqa: E402
+from food_tour.tour_edits import (  # noqa: E402
+    ADDED_COLUMN,
+    TourEdits,
+    apply_edits,
+    apply_order,
+)
 from food_tour import model_explained  # noqa: E402
 from food_tour.walking import WalkingRoute, fetch_walking_route  # noqa: E402
 from food_tour.schedule import (  # noqa: E402
@@ -76,6 +82,7 @@ from food_tour.schedule import (  # noqa: E402
     DEFAULT_MINUTES_PER_STOP,
     VISIT_ORDER_COLUMN,
     plan_visit_order,
+    schedule_in_order,
     unscheduled_message,
 )
 
@@ -123,32 +130,190 @@ def load_session_csv(upload, loader, cache_key):
     return cached[1], cached[2]
 
 
-def show_restaurant_preview(tour_stops, candidates, one_per_chain):
-    """Show the selected stops and up to five other ranked candidates."""
-    def restaurant_key(row):
-        if one_per_chain:
-            return row_chain_key(row)
-        return (row["name"], row["address"], row["latitude"], row["longitude"])
+def restaurant_key(row, one_per_chain):
+    """Identity used to keep one row per restaurant (or per chain)."""
+    if one_per_chain:
+        return row_chain_key(row)
+    return row["business_id"]
 
-    selected = {restaurant_key(row) for row in tour_stops}
-    alternatives = [row for row in candidates if restaurant_key(row) not in selected][:5]
-    rows = []
-    for restaurants, status, css_class in (
-        (tour_stops, "Selected", ""),
-        (alternatives, "Alternate", ' class="alternate"'),
-    ):
-        for row in restaurants:
-            rows.append(
-                f"<tr{css_class}><td>{escape(row['name'])}</td>"
-                f"<td>{escape(row['address'])}</td>"
-                f"<td>{row['recommendation score']:.1f}</td><td>{status}</td></tr>"
-            )
-    st.html(
-        '<table class="restaurant-preview" aria-label="Selected restaurants and alternatives">'
-        '<thead><tr><th scope="col">Restaurant</th><th scope="col">Address</th>'
-        '<th scope="col">Score</th><th scope="col">Status</th></tr></thead>'
-        f"<tbody>{''.join(rows)}</tbody></table>"
+
+def tour_edits(food: str) -> TourEdits:
+    """This session's edits to the tour; a new food search starts fresh."""
+    edits = st.session_state.get("tour_edits")
+    if edits is None or edits.food != food:
+        edits = TourEdits(food=food)
+        st.session_state["tour_edits"] = edits
+    return edits
+
+
+def edit_tour(action: str, *args) -> None:
+    """Button callback: apply one edit before the app reruns."""
+    getattr(st.session_state["tour_edits"], action)(*args)
+
+
+def add_chosen_stop(widget_key: str) -> None:
+    business_id = st.session_state.get(widget_key)
+    if business_id:
+        st.session_state["tour_edits"].add(business_id)
+    st.session_state[widget_key] = None
+
+
+def addable_restaurants(tour_stops, pool, one_per_chain) -> list[dict]:
+    """Pool rows not already on the tour, best-ranked first."""
+    on_tour = {restaurant_key(row, one_per_chain) for row in tour_stops}
+    return [row for row in pool if restaurant_key(row, one_per_chain) not in on_tour]
+
+
+def show_add_stop_picker(addable: list[dict], widget_key: str) -> None:
+    """Searchable list of every other matching restaurant."""
+    names = {row["business_id"]: f"{row['name']} · {row['address']}" for row in addable}
+    st.selectbox(
+        "Add any matching restaurant",
+        list(names),
+        index=None,
+        format_func=names.get,
+        placeholder=f"Search {len(names):,} restaurants by name or address",
+        key=widget_key,
+        on_change=add_chosen_stop,
+        args=(widget_key,),
+        disabled=not names,
     )
+
+
+def show_edit_summary(edits: TourEdits, key: str) -> None:
+    if edits.is_empty:
+        return
+    note_column, reset_column = st.columns([4, 1.4], vertical_alignment="center")
+    note_column.caption(
+        f"Your edits: {edits.summary()}. The map, stop details, downloads, "
+        "and stats all use your edited tour."
+    )
+    reset_column.button(
+        "Reset to suggested stops",
+        key=key,
+        icon=":material/restart_alt:",
+        on_click=edit_tour,
+        args=("reset",),
+        width="stretch",
+    )
+
+
+def show_restaurant_preview(tour_stops, pool, one_per_chain, edits: TourEdits):
+    """The tour's stops with Remove buttons, then alternates to add."""
+    alternates = addable_restaurants(tour_stops, pool, one_per_chain)
+    rows = [(row, True) for row in tour_stops] + [(row, False) for row in alternates[:5]]
+    widths = [3, 4, 1, 1.4]
+    with st.container(key="restaurant-preview"):
+        header = st.columns(widths, vertical_alignment="center")
+        for column, label in zip(header, ("Restaurant", "Address", "Score", "Change")):
+            column.markdown(f"**{label}**")
+        for row, on_tour in rows:
+            business_id = row["business_id"]
+            name_column, address_column, score_column, action_column = st.columns(
+                widths, vertical_alignment="center"
+            )
+            if on_tour:
+                tag = " · *added by you*" if row.get(ADDED_COLUMN) else ""
+                name_column.markdown(escape_markdown(row["name"]) + tag)
+                address_column.markdown(escape_markdown(row["address"]))
+            else:
+                name_column.markdown(f":gray[{escape_markdown(row['name'])} · alternate]")
+                address_column.markdown(f":gray[{escape_markdown(row['address'])}]")
+            score_column.markdown(f"{row['recommendation score']:.1f}")
+            if on_tour:
+                action_column.button(
+                    "Remove",
+                    key=f"preview_remove_{business_id}",
+                    icon=":material/close:",
+                    help=f"Take {row['name']} off the tour",
+                    on_click=edit_tour,
+                    args=("remove", business_id),
+                    width="stretch",
+                )
+            else:
+                action_column.button(
+                    "Add",
+                    key=f"preview_add_{business_id}",
+                    icon=":material/add:",
+                    help=f"Add {row['name']} to the tour",
+                    on_click=edit_tour,
+                    args=("add", business_id),
+                    width="stretch",
+                )
+    show_add_stop_picker(alternates, "add_stop_plan")
+    show_edit_summary(edits, "reset_edits_plan")
+
+
+def show_stop_editor(display_rows, order_column, addable, edits: TourEdits) -> None:
+    """Reorder or remove the stops shown on the map, and add new ones."""
+    st.subheader("Edit your stops")
+    order = [row["business_id"] for row in display_rows]
+    if edits.order is None:
+        st.caption(
+            "The app picked this order. Move a stop up or down to walk it your "
+            "own way; the map, times, and downloads follow your order."
+        )
+    else:
+        order_note, order_reset = st.columns([4, 1.4], vertical_alignment="center")
+        order_note.caption("You set this order. Stops you add go at the end.")
+        order_reset.button(
+            "Use the app's order",
+            key="reset_order",
+            icon=":material/route:",
+            on_click=edit_tour,
+            args=("reset_order",),
+            width="stretch",
+        )
+    widths = [5, 1.2, 1.2, 1.3]
+    for index, row in enumerate(display_rows):
+        business_id = row["business_id"]
+        name_column, up_column, down_column, remove_column = st.columns(
+            widths, vertical_alignment="center"
+        )
+        number = row.get(order_column)
+        name = escape_markdown(row["name"])
+        label = f"{number}\\. {name}" if number is not None else (
+            f"{name} · *doesn't fit the visit window*"
+        )
+        if row.get(ADDED_COLUMN):
+            label += " · *added by you*"
+        name_column.markdown(label)
+        up_column.button(
+            "Up",
+            key=f"move_up_{business_id}",
+            icon=":material/arrow_upward:",
+            help=f"Visit {row['name']} earlier",
+            disabled=index == 0,
+            on_click=edit_tour,
+            args=("move", order, business_id, -1),
+            width="stretch",
+        )
+        down_column.button(
+            "Down",
+            key=f"move_down_{business_id}",
+            icon=":material/arrow_downward:",
+            help=f"Visit {row['name']} later",
+            disabled=index == len(display_rows) - 1,
+            on_click=edit_tour,
+            args=("move", order, business_id, 1),
+            width="stretch",
+        )
+        remove_column.button(
+            "Remove",
+            key=f"map_remove_{business_id}",
+            icon=":material/close:",
+            help=f"Take {row['name']} off the tour",
+            on_click=edit_tour,
+            args=("remove", business_id),
+            width="stretch",
+        )
+    show_add_stop_picker(addable, "add_stop_map")
+    show_edit_summary(edits, "reset_edits_map")
+
+
+def escape_markdown(text: str) -> str:
+    """Keep restaurant names such as "*69 Cafe" from turning into Markdown."""
+    return "".join(f"\\{char}" if char in "\\`*_{}[]()#+-.!|~<>:$" else char for char in str(text))
 
 
 # Free CARTO basemap built on OpenStreetMap data; no API key needed.
@@ -587,13 +752,15 @@ def show_model_explained(
             model_explained.prior_positive_share(ranked), food
         )
     )
-    tour_ids = {row["business_id"] for row in tour_stops}
+    components = {
+        item["business_id"]: item for item in model_explained.score_components(ranked)
+    }
     st.html(
         model_explained.breakdown_html(
             [
-                item
-                for item in model_explained.score_components(ranked)
-                if item["business_id"] in tour_ids
+                components[row["business_id"]]
+                for row in tour_stops
+                if row["business_id"] in components
             ],
             food,
         )
@@ -696,8 +863,10 @@ with content, st.container(key="instructions-panel"):
 
     st.header("Instructions")
     st.markdown(
-        "1. **Plan your tour.** Pick a Philly food and set your visit, distance, and stop preferences.\n"
-        "2. **Preview the map.** Explore the walking route and return to the planner to adjust it.\n"
+        "1. **Plan your tour.** Pick a Philly food and set your visit, distance, and stop preferences, "
+        "then remove picks or add alternates to make the tour your own.\n"
+        "2. **Preview the map.** Explore the walking route, reorder, remove, or add stops, "
+        "and return to the planner to adjust it. Every later step follows your edits.\n"
         "3. **Stop details.** See each numbered stop's address, hours, why it was picked, "
         "and any timing conflicts with your plan.\n"
         "4. **Details & stats.** Browse restaurant rankings, the itinerary, and review data.\n"
@@ -873,23 +1042,33 @@ if filter_by_distance:
 elif one_per_chain:
     filtered = collapse_chains(ranked)
 
-tour_stops = filtered[:max_stops]
+# Restaurants that could join the tour. "Close to each other" keeps only the
+# chosen group in ``filtered``, so the wider ranked list supplies alternates.
+if filter_by_distance and distance_mode == CLOSE_TOGETHER:
+    pool = collapse_chains(ranked) if one_per_chain else ranked
+else:
+    pool = filtered
+rank_by_id = {row["business_id"]: rank for rank, row in enumerate(pool, start=1)}
+edits = tour_edits(selected_food)
+tour_stops = apply_edits(filtered[:max_stops], pool, edits)
 if active_step == 1:
     with content:
         st.subheader("Restaurant preview")
-        st.caption(f"{len(tour_stops):,} tour picks · {len(filtered):,} matching restaurants")
-        if tour_stops:
-            if filter_by_distance and distance_mode == CLOSE_TOGETHER:
-                candidates = collapse_chains(ranked) if one_per_chain else ranked
-            else:
-                candidates = filtered
-            show_restaurant_preview(tour_stops, candidates, one_per_chain)
+        st.caption(
+            f"{len(tour_stops):,} tour picks · {len(filtered):,} matching restaurants. "
+            "Remove a pick, or add an alternate or any other match, to make the "
+            "tour your own."
+        )
+        if pool:
+            show_restaurant_preview(tour_stops, pool, one_per_chain, edits)
         else:
             st.info("No restaurants match your filters.")
 
 route_rows = []
 skipped = []
-if filtered and active_step >= 2:
+plan = []
+walking = None
+if tour_stops and active_step >= 2:
     route_start = None
     route_start_label = ""
     if (
@@ -901,8 +1080,8 @@ if filtered and active_step >= 2:
         route_start_label = start_name
 
     if filter_by_visit:
-        plan = plan_visit_order(
-            tour_stops,
+        plan = (plan_visit_order if edits.order is None else schedule_in_order)(
+            apply_order(tour_stops, edits.order),
             visit_day,
             visit_start_time,
             visit_end_time,
@@ -926,7 +1105,15 @@ if filtered and active_step >= 2:
         ]
         order_column = VISIT_ORDER_COLUMN
     else:
-        ordered_stops = order_walking_route(tour_stops, route_start)
+        if edits.order is None:
+            ordered_stops = order_walking_route(tour_stops, route_start)
+        else:
+            ordered_stops = [
+                {**row, WALK_ORDER_COLUMN: position}
+                for position, row in enumerate(
+                    apply_order(tour_stops, edits.order), start=1
+                )
+            ]
         walking = get_walking_route(route_points(ordered_stops, route_start))
         route_rows = add_route_legs(ordered_stops, route_start, walking)
         table_rows = route_rows
@@ -945,10 +1132,12 @@ if active_step == 2:
         show_restrooms = st.toggle(
             "Show public restrooms", value=True, key="show_public_restrooms"
         )
-        if not filtered:
+        if not pool:
             st.info("No restaurants match your filters. Select Edit filters to adjust your search.")
+        elif not tour_stops:
+            st.info("Your tour has no stops. Add one below, or reset to the suggested stops.")
         elif not route_rows:
-            st.info("No stops fit the visit window. Select Edit filters to adjust your visit.")
+            st.info("No stops fit the visit window. Select Edit filters to adjust your visit, or change the stops below.")
         if route_rows:
             total_miles = route_rows[-1][CUMULATIVE_COLUMN]
             if walking is not None:
@@ -997,12 +1186,23 @@ if active_step == 2:
                     "The Google Maps link still gives turn-by-turn walking "
                     "directions."
                 )
+        if pool:
+            with st.container(border=True, key="stop-editor"):
+                show_stop_editor(
+                    route_rows + skipped,
+                    VISIT_ORDER_COLUMN if filter_by_visit else WALK_ORDER_COLUMN,
+                    addable_restaurants(tour_stops, pool, one_per_chain),
+                    edits,
+                )
 
 if active_step == STOP_DETAILS_STEP:
     with content:
         st.header("3. Stop details")
-        if not filtered:
-            st.info("No restaurants match your filters. Select Edit filters to adjust your search.")
+        if not tour_stops:
+            st.info(
+                "Your tour has no stops. Select Back to map or Plan your tour "
+                "to adjust your search or add stops."
+            )
         else:
             if filter_by_visit:
                 unscheduled = unscheduled_message(plan)
@@ -1012,11 +1212,13 @@ if active_step == STOP_DETAILS_STEP:
                 shortfall = stop_shortfall_message(max_stops, len(filtered))
                 if shortfall:
                     st.warning(shortfall)
+            if not edits.is_empty:
+                st.caption(f"Showing your edited tour ({edits.summary()}).")
             show_stop_details(
                 route_rows,
                 skipped,
-                {row["business_id"]: rank for rank, row in enumerate(filtered, start=1)},
-                len(filtered),
+                rank_by_id,
+                len(pool),
                 selected_food,
                 {row["business_id"]: row for row in restaurants},
                 (
@@ -1040,11 +1242,8 @@ if active_step == STOP_DETAILS_STEP:
                 plan_inputs = dict(
                     route_rows=route_rows,
                     skipped=skipped,
-                    rank_by_id={
-                        row["business_id"]: rank
-                        for rank, row in enumerate(filtered, start=1)
-                    },
-                    total_matches=len(filtered),
+                    rank_by_id=rank_by_id,
+                    total_matches=len(pool),
                     food=selected_food,
                     restaurants_by_id={row["business_id"]: row for row in restaurants},
                     planned_window=planned_window,
@@ -1134,8 +1333,10 @@ if active_step == STATS_STEP:
             "food-specific review volume, and 15% overall Yelp review volume."
         )
 
-        if filtered:
+        if route_rows or skipped:
             st.subheader("Tour itinerary")
+            if not edits.is_empty:
+                st.caption(f"Your edited tour ({edits.summary()}).")
             if walking is not None:
                 table_columns.insert(table_columns.index(CUMULATIVE_COLUMN), WALK_MINUTES_COLUMN)
             if any(DISTANCE_COLUMN in row for row in table_rows):
@@ -1156,7 +1357,21 @@ if active_step == STATS_STEP:
             start_note = (
                 f" The walk starts at {route_start_label}." if route_start else ""
             )
-            if filter_by_visit:
+            if edits.order is not None:
+                st.caption(
+                    "Stops follow the order you set on the map step."
+                    + (
+                        " Each stop is reached at the first open moment after the "
+                        "previous visit; stops that can't be reached before they "
+                        "close or the window ends are listed last."
+                        if filter_by_visit
+                        else ""
+                    )
+                    + start_note
+                )
+                if filter_by_visit and unscheduled_message(plan):
+                    st.warning(unscheduled_message(plan))
+            elif filter_by_visit:
                 st.caption(
                     f"Starting at {format_visit_time(visit_start_time)}, each next "
                     f"stop is the one you can visit soonest: places open at the start "
@@ -1211,7 +1426,7 @@ if active_step == MODEL_STEP:
     with content:
         show_model_explained(
             ranked,
-            tour_stops,
+            (route_rows + skipped) or tour_stops,
             selected_food,
             len(restaurants),
             food_sentiment,

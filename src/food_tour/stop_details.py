@@ -11,6 +11,7 @@ from .chains import CHAIN_LOCATIONS_COLUMN
 from .distance import DISTANCE_COLUMN
 from .hours import WEEKDAYS, _load_hours, format_clock, format_day_hours, open_intervals
 from .schedule import earliest_visit
+from .tour_edits import ADDED_COLUMN
 
 
 GOOGLE_MAPS_SEARCH = "https://www.google.com/maps/search/"
@@ -311,11 +312,15 @@ def why_picked(
     restaurants that match the filters, and ``tour`` is every stop on the
     tour, used to point out where this stop leads the others.
     """
-    reasons = [
-        f"Ranked #{rank} of {total:,} {food} spots that match your filters, "
+    reasons = []
+    if row.get(ADDED_COLUMN):
+        reasons.append("You added this stop to the tour yourself.")
+    rank_text = f"Ranked #{rank} of {total:,}" if rank else f"One of {total:,}"
+    reasons.append(
+        f"{rank_text} {food} spots that match your filters, "
         f"with a recommendation score of {row['recommendation score']:.1f} "
         f"out of 100."
-    ]
+    )
 
     mentions = int(row.get("matching food reviews") or 0)
     share = float(row.get("food positive sentiment") or 0)
