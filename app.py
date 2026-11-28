@@ -183,70 +183,98 @@ def show_add_stop_picker(addable: list[dict], widget_key: str) -> None:
 def show_edit_summary(edits: TourEdits, key: str) -> None:
     if edits.is_empty:
         return
-    note_column, reset_column = st.columns([4, 1.4], vertical_alignment="center")
-    note_column.caption(
-        f"Your edits: {edits.summary()}. The map, stop details, downloads, "
-        "and stats all use your edited tour."
-    )
+    note_column, reset_column = st.columns([3, 1.3], vertical_alignment="center")
+    note_column.caption(f"Your edits: {edits.summary()}. Later steps use your edited tour.")
     reset_column.button(
-        "Reset to suggested stops",
+        "Reset",
         key=key,
         icon=":material/restart_alt:",
+        type="tertiary",
+        help="Go back to the suggested stops",
         on_click=edit_tour,
         args=("reset",),
-        width="stretch",
+    )
+
+
+def stop_row_html(row: dict, number=None, note: str | None = None) -> str:
+    """One stop: number badge, name, tags, address, and score pill."""
+    badge = (
+        f'<span class="tour-row-num" aria-hidden="true">{number}</span>'
+        if number is not None
+        else ""
+    )
+    tags = ""
+    if row.get(ADDED_COLUMN):
+        tags += '<span class="tour-row-tag">Added by you</span>'
+    if note:
+        tags += f'<span class="tour-row-tag tour-row-warn">{escape(note)}</span>'
+    label = f"{number}. " if number is not None else ""
+    return (
+        f'<div class="tour-row">{badge}<div class="tour-row-text">'
+        f'<div class="tour-row-name"><span class="tour-row-sr">{label}</span>'
+        f'{escape(row["name"])}{tags}</div>'
+        f'<div class="tour-row-address">{escape(row["address"])}</div></div>'
+        f'<span class="tour-row-score" title="Recommendation score out of 100">'
+        f'{row["recommendation score"]:.1f}</span></div>'
+    )
+
+
+def icon_button(column, label, key, icon, help_text, args, disabled=False) -> None:
+    """Round icon button; the label stays for screen readers only."""
+    column.button(
+        label,
+        key=f"tour_btn_{key}",
+        icon=icon,
+        help=help_text,
+        disabled=disabled,
+        on_click=edit_tour,
+        args=args,
     )
 
 
 def show_restaurant_preview(tour_stops, pool, one_per_chain, edits: TourEdits):
-    """The tour's stops with Remove buttons, then alternates to add."""
+    """Two cards: the tour's stops to remove, and alternates to add."""
     alternates = addable_restaurants(tour_stops, pool, one_per_chain)
-    rows = [(row, True) for row in tour_stops] + [(row, False) for row in alternates[:5]]
-    widths = [3, 4, 1, 1.4]
-    with st.container(key="restaurant-preview"):
-        header = st.columns(widths, vertical_alignment="center")
-        for column, label in zip(header, ("Restaurant", "Address", "Score", "Change")):
-            column.markdown(f"**{label}**")
-        for row, on_tour in rows:
-            business_id = row["business_id"]
-            name_column, address_column, score_column, action_column = st.columns(
-                widths, vertical_alignment="center"
+    tour_column, alternate_column = st.columns([3, 2], gap="medium")
+    with tour_column, st.container(border=True, key="tour-list-picks"):
+        count = len(tour_stops)
+        st.markdown(f"**Your tour** · {count} stop{'s' if count != 1 else ''}")
+        if not tour_stops:
+            st.caption("No stops yet. Add an alternate or search for a restaurant.")
+        for number, row in enumerate(tour_stops, start=1):
+            text_column, button_column = st.columns([9, 1], vertical_alignment="center")
+            text_column.html(stop_row_html(row, number))
+            icon_button(
+                button_column,
+                f"Remove {row['name']}",
+                f"remove_{row['business_id']}",
+                ":material/close:",
+                "Remove from the tour",
+                ("remove", row["business_id"]),
             )
-            if on_tour:
-                tag = " · *added by you*" if row.get(ADDED_COLUMN) else ""
-                name_column.markdown(escape_markdown(row["name"]) + tag)
-                address_column.markdown(escape_markdown(row["address"]))
-            else:
-                name_column.markdown(f":gray[{escape_markdown(row['name'])} · alternate]")
-                address_column.markdown(f":gray[{escape_markdown(row['address'])}]")
-            score_column.markdown(f"{row['recommendation score']:.1f}")
-            if on_tour:
-                action_column.button(
-                    "Remove",
-                    key=f"preview_remove_{business_id}",
-                    icon=":material/close:",
-                    help=f"Take {row['name']} off the tour",
-                    on_click=edit_tour,
-                    args=("remove", business_id),
-                    width="stretch",
-                )
-            else:
-                action_column.button(
-                    "Add",
-                    key=f"preview_add_{business_id}",
-                    icon=":material/add:",
-                    help=f"Add {row['name']} to the tour",
-                    on_click=edit_tour,
-                    args=("add", business_id),
-                    width="stretch",
-                )
-    show_add_stop_picker(alternates, "add_stop_plan")
-    show_edit_summary(edits, "reset_edits_plan")
+        show_edit_summary(edits, "reset_edits_plan")
+    with alternate_column, st.container(border=True, key="tour-list-alternates"):
+        st.markdown("**Alternates** · next best matches")
+        if not alternates:
+            st.caption("Every matching restaurant is already on your tour.")
+        for row in alternates[:5]:
+            text_column, button_column = st.columns([6, 1], vertical_alignment="center")
+            text_column.html(stop_row_html(row))
+            icon_button(
+                button_column,
+                f"Add {row['name']}",
+                f"add_{row['business_id']}",
+                ":material/add:",
+                "Add to the tour",
+                ("add", row["business_id"]),
+            )
+        show_add_stop_picker(alternates, "add_stop_plan")
 
 
 def show_stop_editor(display_rows, order_column, addable, edits: TourEdits) -> None:
     """Reorder or remove the stops shown on the map, and add new ones."""
-    st.subheader("Edit your stops")
+    heading_column, order_column_ui = st.columns([3, 1.3], vertical_alignment="center")
+    heading_column.markdown("**Edit your stops**")
     order = [row["business_id"] for row in display_rows]
     if edits.order is None:
         st.caption(
@@ -254,66 +282,45 @@ def show_stop_editor(display_rows, order_column, addable, edits: TourEdits) -> N
             "own way; the map, times, and downloads follow your order."
         )
     else:
-        order_note, order_reset = st.columns([4, 1.4], vertical_alignment="center")
-        order_note.caption("You set this order. Stops you add go at the end.")
-        order_reset.button(
+        order_column_ui.button(
             "Use the app's order",
             key="reset_order",
             icon=":material/route:",
+            type="tertiary",
             on_click=edit_tour,
             args=("reset_order",),
-            width="stretch",
         )
-    widths = [5, 1.2, 1.2, 1.3]
+        st.caption("You set this order. Stops you add go at the end.")
     for index, row in enumerate(display_rows):
         business_id = row["business_id"]
-        name_column, up_column, down_column, remove_column = st.columns(
-            widths, vertical_alignment="center"
+        text_column, up_column, down_column, remove_column = st.columns(
+            [16, 1, 1, 1], vertical_alignment="center", gap="small"
         )
         number = row.get(order_column)
-        name = escape_markdown(row["name"])
-        label = f"{number}\\. {name}" if number is not None else (
-            f"{name} · *doesn't fit the visit window*"
+        text_column.html(
+            stop_row_html(
+                row,
+                number,
+                None if number is not None else "Doesn't fit the visit window",
+            )
         )
-        if row.get(ADDED_COLUMN):
-            label += " · *added by you*"
-        name_column.markdown(label)
-        up_column.button(
-            "Up",
-            key=f"move_up_{business_id}",
-            icon=":material/arrow_upward:",
-            help=f"Visit {row['name']} earlier",
-            disabled=index == 0,
-            on_click=edit_tour,
-            args=("move", order, business_id, -1),
-            width="stretch",
+        icon_button(
+            up_column, f"Move {row['name']} earlier", f"up_{business_id}",
+            ":material/arrow_upward:", "Visit earlier",
+            ("move", order, business_id, -1), disabled=index == 0,
         )
-        down_column.button(
-            "Down",
-            key=f"move_down_{business_id}",
-            icon=":material/arrow_downward:",
-            help=f"Visit {row['name']} later",
-            disabled=index == len(display_rows) - 1,
-            on_click=edit_tour,
-            args=("move", order, business_id, 1),
-            width="stretch",
+        icon_button(
+            down_column, f"Move {row['name']} later", f"down_{business_id}",
+            ":material/arrow_downward:", "Visit later",
+            ("move", order, business_id, 1), disabled=index == len(display_rows) - 1,
         )
-        remove_column.button(
-            "Remove",
-            key=f"map_remove_{business_id}",
-            icon=":material/close:",
-            help=f"Take {row['name']} off the tour",
-            on_click=edit_tour,
-            args=("remove", business_id),
-            width="stretch",
+        icon_button(
+            remove_column, f"Remove {row['name']}", f"mapremove_{business_id}",
+            ":material/close:", "Remove from the tour",
+            ("remove", business_id),
         )
     show_add_stop_picker(addable, "add_stop_map")
     show_edit_summary(edits, "reset_edits_map")
-
-
-def escape_markdown(text: str) -> str:
-    """Keep restaurant names such as "*69 Cafe" from turning into Markdown."""
-    return "".join(f"\\{char}" if char in "\\`*_{}[]()#+-.!|~<>:$" else char for char in str(text))
 
 
 # Free CARTO basemap built on OpenStreetMap data; no API key needed.
@@ -1187,7 +1194,7 @@ if active_step == 2:
                     "directions."
                 )
         if pool:
-            with st.container(border=True, key="stop-editor"):
+            with st.container(border=True, key="tour-list-editor"):
                 show_stop_editor(
                     route_rows + skipped,
                     VISIT_ORDER_COLUMN if filter_by_visit else WALK_ORDER_COLUMN,
