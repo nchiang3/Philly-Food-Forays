@@ -28,6 +28,7 @@ from .ranking import (
 )
 from .restrooms import NEAREST_RESTROOM_MAX_MILES, RESTROOM_RADIUS_MILES
 from .review_highlights import MAX_REVIEWS_PER_BUSINESS
+from .schedule import DEFAULT_MINUTES_PER_STOP, STRAIGHT_LINE_DETOUR, WALK_MINUTES_PER_MILE
 
 
 # Measured from the team's copy of the Yelp Open Dataset (the JSON files in
@@ -387,8 +388,24 @@ DECISIONS = (
         "hours carry over.",
         "Never sends you to a closed door, and stops the earliest-available rule from zigzagging "
         "across town when several places are open at once.",
-        "Uses a fixed minutes-per-stop pace, not routed walking times, and compares a handful of "
-        "orders rather than every one.",
+        "Compares a handful of orders rather than every one, and picks the order with estimated "
+        "walks before the street route is known.",
+    ),
+    (
+        "Visit times from real walks",
+        "Each stop gets the minutes you choose for eating (default "
+        f"{DEFAULT_MINUTES_PER_STOP}), then the walk to the next stop is added. The order is "
+        "planned with estimated walks (straight-line miles times "
+        f"{STRAIGHT_LINE_DETOUR:g} for city streets, at {WALK_MINUTES_PER_MILE} minutes a mile), "
+        "then re-timed with the street walking minutes from the routing service. A stop that "
+        "the real walks push past closing or past the window is dropped and the route measured "
+        "again. A tour from a landmark also counts the walk to the first stop.",
+        "A fixed pace treated a one-block hop and a mile-long walk the same, so arrival times, "
+        "\"closes soon\" warnings and calendar events drifted on spread-out tours. The same "
+        "times now drive the itinerary, the stop notes and every export (calendar, PDF, Word, "
+        "email).",
+        "Routed minutes assume a steady 3 mph and no waits at crossings or lines. When the routing "
+        "service is down, the detour estimate is used instead.",
     ),
     (
         "Shortest walking order",
@@ -457,8 +474,8 @@ def limitations_html() -> str:
       measure sentence-level accuracy directly.</li>
     <li>Score weights are fixed by judgement; a sensitivity check or a short user study would
       show how much the rankings depend on them.</li>
-    <li>Next up: schedule visits with real walking times between stops instead of a fixed
-      minutes-per-stop pace.</li>
+    <li>Hours are by weekday only, so holidays and special closures are not checked; a
+      calendar-date filter is a possible next step.</li>
   </ul>
 </section>
 """

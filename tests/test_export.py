@@ -69,7 +69,8 @@ class BuildPlanTests(unittest.TestCase):
     def test_stops_keep_map_order_and_planned_times(self) -> None:
         plan = make_plan()
         self.assertEqual([s.number for s in plan.stops], [1, 2])
-        self.assertEqual([s.arrive for s in plan.stops], ["12:00 PM", "12:45 PM"])
+        # 45 minutes at the first stop, then the 5-minute walk.
+        self.assertEqual([s.arrive for s in plan.stops], ["12:00 PM", "12:50 PM"])
         self.assertEqual(plan.stops[0].address, "1 Passyunk Ave, Philadelphia, PA 19147")
         self.assertIn("11:00 AM", plan.stops[0].day_hours)
         self.assertTrue(plan.stops[0].reasons[0].startswith("Ranked #1 of 12"))
@@ -107,7 +108,7 @@ class TextAndEmailTests(unittest.TestCase):
     def test_plan_text_lists_stops_with_details(self) -> None:
         text = plan_text(make_plan())
         self.assertIn("1. Pat's (King of Steaks)", text)
-        self.assertIn("Arrive around 12:45 PM", text)
+        self.assertIn("Arrive around 12:50 PM", text)
         self.assertIn("Walk 0.25 mi (about 5 min) from the previous stop.", text)
         self.assertIn("Why this stop:", text)
 
@@ -141,7 +142,7 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(self.ics.count("BEGIN:VEVENT"), 2)
         self.assertIn("DTSTART;TZID=America/New_York:20261130T120000", self.ics)
         self.assertIn("DTEND;TZID=America/New_York:20261130T124500", self.ics)
-        self.assertIn("DTSTART;TZID=America/New_York:20261130T124500", self.ics)
+        self.assertIn("DTSTART;TZID=America/New_York:20261130T125000", self.ics)
         self.assertIn("BEGIN:VTIMEZONE", self.ics)
 
     def test_text_is_escaped_and_lines_are_folded(self) -> None:

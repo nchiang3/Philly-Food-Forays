@@ -284,12 +284,21 @@ town. It schedules a few candidate orders and keeps the best one:
   its reverse, with the plan waiting for any stop that opens later.
 
 The winner fits the most stops in the window, then has the least walking plus
-waiting time, counting walking at about 20 minutes a mile. It can never fit
-fewer stops than the soonest-available order alone (the original rule).
+waiting time. While comparing orders, walks are estimated from the
+straight-line distance times 1.3 for city streets, at 20 minutes a mile. It
+can never fit fewer stops than the soonest-available order alone (the
+original rule).
 
 - Every stop must be reached before it closes and before the window ends. Each
-  visit, including walking to the next stop, takes a fixed "Minutes per stop"
-  (15 to 120, default 45).
+  stop takes the "Minutes at each stop" you choose (10 to 120, default 30),
+  and then the walk to the next stop is added.
+- Once the order is chosen, the app fetches the street walking route for it
+  and re-times the visits with the routed walking minutes. If the real walks
+  push a stop past closing or past the window, it is dropped and the shorter
+  route measured again. A tour from a landmark also counts the walk from the
+  landmark to the first stop. These times drive the itinerary, the stop notes,
+  and every export (calendar, PDF, Word, email). When routing is unavailable,
+  the straight-line estimate is used.
 - Stops that cannot be reached in the window are listed last as "Doesn't fit
   window", with a warning suggesting fewer minutes per stop, fewer stops, or a
   later end time.
@@ -361,8 +370,8 @@ miles, without minutes, in the fallback). Metrics show the total walk and
 walking time. The map draws numbered markers (1, 2, 3, ...) joined by the
 street route in visiting order; hovering a marker shows the name, address,
 and leg distance and time. Walking times assume a steady pace and leave out
-time spent eating. The opening-hours schedule still uses the fixed
-"Minutes per stop" pace.
+time spent eating. The opening-hours schedule adds these walking minutes to
+the time at each stop.
 
 **Public restrooms.** `src/food_tour/restrooms.py` combines four verified
 city venues (Philly Phlush and the Independence Visitor Center) with a bundled
@@ -512,8 +521,6 @@ from the ranking module, and HTML escaping.
 
 - Geographic clustering of suitable restaurants
 - Calendar-date filtering for holidays and special closures
-- Visit-order refinements: use the street walking time between stops instead of a
-  fixed minutes-per-stop pace
 - More restroom data for South Philadelphia, such as Free Library branches and
   other public buildings with restrooms
 - User control over rating versus travel-distance preference

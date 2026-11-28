@@ -1,12 +1,17 @@
 import unittest
 from datetime import time
 
+from src.food_tour.route import LEG_COLUMN, WALK_MINUTES_COLUMN, add_route_legs
 from src.food_tour.schedule import (
     ARRIVAL_COLUMN,
     NOT_IN_WINDOW,
     VISIT_ORDER_COLUMN,
     earliest_visit,
+    estimated_walk_minutes,
+    leg_walk_minutes,
     plan_visit_order,
+    route_leg_travel,
+    schedule_in_order,
     unscheduled_message,
 )
 
@@ -158,10 +163,76 @@ class GeographicVisitOrderTests(unittest.TestCase):
             placed("Far Short", "11:0-12:30", 39.99, -75.16),
             placed("Near Two", "11:0-17:0", 39.952, -75.16),
         ]
-        # The shortest walk saves the far stop for last, after it closes.
-        plan = plan_visit_order(stops, "Monday", time(12, 0), time(15, 0), 60)
+        # The shortest walk saves the far stop for last, after it closes. The
+        # far stop is about a 70-minute walk away, and all three still fit.
+        plan = plan_visit_order(stops, "Monday", time(12, 0), time(17, 0), 60)
         self.assertEqual(names(plan)[0], "Far Short")
         self.assertEqual([row[VISIT_ORDER_COLUMN] for row in plan], [1, 2, 3])
+
+
+class WalkingTimeTests(unittest.TestCase):
+    ALL_DAY = "0:0-0:0"
+
+    def test_estimate_stretches_the_straight_line(self) -> None:
+        # About 0.69 straight-line miles, times 1.3 for streets, at 20 min a mile.
+        minutes = estimated_walk_minutes((39.95, -75.16), (39.96, -75.16))
+        self.assertAlmostEqual(minutes, 0.691 * 1.3 * 20, delta=0.2)
+
+    def test_arrivals_add_the_walk_after_each_stay(self) -> None:
+        stops = [
+            placed("First", self.ALL_DAY, 39.95, -75.16),
+            placed("Second", self.ALL_DAY, 39.96, -75.16),
+        ]
+        plan = schedule_in_order(stops, "Monday", time(12, 0), time(17, 0), 30)
+        # 30 minutes at the first stop, then an 18-minute walk.
+        self.assertEqual([row[ARRIVAL_COLUMN] for row in plan], ["12:00 PM", "12:48 PM"])
+
+    def test_walk_from_the_start_point_comes_first(self) -> None:
+        stops = [placed("Only", self.ALL_DAY, 39.96, -75.16)]
+        plan = schedule_in_order(
+            stops, "Monday", time(12, 0), time(17, 0), 30, start=(39.95, -75.16)
+        )
+        self.assertEqual(plan[0][ARRIVAL_COLUMN], "12:18 PM")
+
+    def test_street_legs_replace_the_estimate(self) -> None:
+        stops = [
+            placed("First", self.ALL_DAY, 39.95, -75.16),
+            placed("Second", self.ALL_DAY, 39.96, -75.16),
+        ]
+        rows = add_route_legs(stops)
+        rows[1] = {**rows[1], WALK_MINUTES_COLUMN: 25}
+        self.assertEqual(leg_walk_minutes(rows[1]), 25)
+        plan = schedule_in_order(
+            rows, "Monday", time(12, 0), time(17, 0), 30, travel=route_leg_travel(rows)
+        )
+        self.assertEqual(plan[1][ARRIVAL_COLUMN], "12:55 PM")
+
+    def test_straight_line_leg_without_street_minutes(self) -> None:
+        self.assertAlmostEqual(leg_walk_minutes({LEG_COLUMN: 1.0}), 26.0)
+
+    def test_skipped_stop_walks_straight_to_the_next(self) -> None:
+        rows = add_route_legs(
+            [
+                placed("First", self.ALL_DAY, 39.95, -75.16),
+                placed("Closed", "9:0-10:0", 39.99, -75.16),
+                placed("Third", self.ALL_DAY, 39.951, -75.16),
+            ]
+        )
+        plan = schedule_in_order(
+            rows, "Monday", time(12, 0), time(17, 0), 30, travel=route_leg_travel(rows)
+        )
+        self.assertEqual(names(plan), ["First", "Third", "Closed"])
+        # From First to Third directly: about 0.07 miles, a 2-minute walk.
+        self.assertEqual(plan[1][ARRIVAL_COLUMN], "12:32 PM")
+
+    def test_long_walks_can_push_a_stop_out_of_the_window(self) -> None:
+        stops = [
+            placed("Here", self.ALL_DAY, 39.95, -75.16),
+            placed("Across Town", self.ALL_DAY, 40.05, -75.16),
+        ]
+        # About 6.9 miles, a 3-hour walk, so the second stop misses a 2-hour window.
+        plan = schedule_in_order(stops, "Monday", time(12, 0), time(14, 0), 30)
+        self.assertEqual(plan[1][ARRIVAL_COLUMN], NOT_IN_WINDOW)
 
 
 if __name__ == "__main__":

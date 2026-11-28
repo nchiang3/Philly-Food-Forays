@@ -148,6 +148,7 @@ from food_tour.schedule import (  # noqa: E402
     DEFAULT_MINUTES_PER_STOP,
     VISIT_ORDER_COLUMN,
     plan_visit_order,
+    route_leg_travel,
     schedule_in_order,
     unscheduled_message,
 )
@@ -1187,12 +1188,16 @@ with content, st.container(key="planning-panel"):
             disabled=not filter_by_visit,
         )
         minutes_per_stop = st.slider(
-            "Minutes per stop (eating plus walking)",
-            15,
+            "Minutes at each stop (walking time is added)",
+            10,
             120,
             DEFAULT_MINUTES_PER_STOP,
             step=5,
             disabled=not filter_by_visit,
+            help=(
+                "Time to order, eat and rest at each stop. The walk to the "
+                "next stop is added from the street walking route."
+            ),
         )
 
 if active_step == 2:
@@ -1342,11 +1347,42 @@ if tour_stops and active_step >= 2:
                 visit_start_time,
                 visit_end_time,
                 minutes_per_stop,
+                start=route_start,
             )
         scheduled = [row for row in plan if row[VISIT_ORDER_COLUMN] is not None]
         skipped = [row for row in plan if row[VISIT_ORDER_COLUMN] is None]
+        # The order was planned with estimated walks. Re-time it with the
+        # street walking times; if that pushes a stop out of the window, drop
+        # it and measure the shorter route again.
+        for _attempt in range(3):
+            walking = get_walking_route(route_points(scheduled, route_start))
+            measured = add_route_legs(scheduled, route_start, walking)
+            retimed = schedule_in_order(
+                measured,
+                visit_day,
+                visit_start_time,
+                visit_end_time,
+                minutes_per_stop,
+                start=route_start,
+                travel=route_leg_travel(measured, route_start),
+            )
+            still = [row for row in retimed if row[VISIT_ORDER_COLUMN] is not None]
+            dropped = [
+                {
+                    key: value
+                    for key, value in row.items()
+                    if key not in (LEG_COLUMN, CUMULATIVE_COLUMN, WALK_MINUTES_COLUMN)
+                }
+                for row in retimed
+                if row[VISIT_ORDER_COLUMN] is None
+            ]
+            scheduled = still
+            if not dropped:
+                break
+            skipped = dropped + skipped
+        else:
+            walking = get_walking_route(route_points(scheduled, route_start))
         ordered_stops = scheduled
-        walking = get_walking_route(route_points(ordered_stops, route_start))
         route_rows = add_route_legs(ordered_stops, route_start, walking)
         table_rows = route_rows + skipped
         table_columns = [
