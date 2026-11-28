@@ -245,7 +245,7 @@ class ModelExplainedMultiFoodTests(unittest.TestCase):
         self.assertIn("90% for Water Ice", html)
 
     def test_breakdown_tags_food(self) -> None:
-        parts = {"sentiment": 30.0, "food-volume": 20.0, "overall-volume": 5.0}
+        parts = {"sentiment": 30.0, "food-volume": 20.0, "specialty": 5.0}
         items = [
             {"name": "A", "score": 55.0, "parts": parts, "food": "Hoagie"},
             {"name": "D", "score": 55.0, "parts": parts, "food": "Water Ice"},

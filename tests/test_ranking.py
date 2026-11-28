@@ -1,7 +1,7 @@
 import unittest
 from datetime import time
 
-from src.food_tour.ranking import rank_restaurants
+from src.food_tour.ranking import food_specialty, rank_restaurants
 
 
 class RankingTests(unittest.TestCase):
@@ -54,6 +54,48 @@ class RankingTests(unittest.TestCase):
         )
 
         self.assertEqual(ranked[0]["name"], "Popular Shop")
+
+    def test_food_hall_does_not_win_on_traffic_alone(self) -> None:
+        def place(business_id: str, review_count: int) -> dict[str, str]:
+            return {
+                "business_id": business_id,
+                "name": business_id,
+                "address": "1 A St",
+                "is_open": "1",
+                "stars": "4.5",
+                "review_count": str(review_count),
+                "latitude": "1",
+                "longitude": "2",
+                "hours_json": "",
+            }
+
+        def mentions(business_id: str, matched: int, positive: int) -> dict[str, str]:
+            return {
+                "business_id": business_id,
+                "food": "Water Ice",
+                "matched_reviews": str(matched),
+                "positive_reviews": str(positive),
+                "positive_share": str(positive / matched),
+                "average_review_stars": "4.4",
+            }
+
+        # A food hall with a huge review count and a few water ice mentions,
+        # against a stand whose reviews are almost all about water ice.
+        ranked = rank_restaurants(
+            [place("Food Hall", 6000), place("Water Ice Stand", 220)],
+            [mentions("Food Hall", 220, 176), mentions("Water Ice Stand", 200, 160)],
+            "Water Ice",
+            1,
+            True,
+        )
+        self.assertEqual(ranked[0]["name"], "Water Ice Stand")
+        self.assertAlmostEqual(ranked[1]["share of reviews about the food"], 0.0367, places=4)
+
+    def test_food_specialty_is_capped(self) -> None:
+        self.assertEqual(food_specialty(0.0), 0.0)
+        self.assertAlmostEqual(food_specialty(0.10), 0.4)
+        self.assertEqual(food_specialty(0.25), 1.0)
+        self.assertEqual(food_specialty(0.90), 1.0)
 
     def test_filters_for_planned_visit_time(self) -> None:
         restaurants = [
