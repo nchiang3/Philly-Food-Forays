@@ -99,6 +99,50 @@ def plan_visit_order(
     return planned + skipped
 
 
+def schedule_in_order(
+    stops: list[dict[str, Any]],
+    weekday: str,
+    start_time: time,
+    end_time: time,
+    minutes_per_stop: int = DEFAULT_MINUTES_PER_STOP,
+    hours_key: str = "hours_json",
+) -> list[dict[str, Any]]:
+    """Schedule ``stops`` in the order given, waiting for any that open later.
+
+    This is for an order the person chose. Each stop is visited at the first
+    open moment after the previous visit ends. A stop that can't be reached
+    before it closes or before ``end_time`` is skipped (listed last, as in
+    :func:`plan_visit_order`) and the clock does not move for it.
+    """
+    window_start = _minutes(start_time)
+    window_end = _minutes(end_time)
+    if window_end <= window_start:
+        raise ValueError("End time must be later than start time.")
+    if minutes_per_stop <= 0:
+        raise ValueError("Minutes per stop must be positive.")
+
+    planned: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    clock = window_start
+    for stop in stops:
+        visit = earliest_visit(stop.get(hours_key), weekday, clock, window_end)
+        if visit is None:
+            skipped.append(
+                {**stop, VISIT_ORDER_COLUMN: None, ARRIVAL_COLUMN: NOT_IN_WINDOW}
+            )
+            continue
+        arrival, _closing = visit
+        planned.append(
+            {
+                **stop,
+                VISIT_ORDER_COLUMN: len(planned) + 1,
+                ARRIVAL_COLUMN: format_clock(arrival),
+            }
+        )
+        clock = arrival + minutes_per_stop
+    return planned + skipped
+
+
 def unscheduled_message(plan: list[dict[str, Any]]) -> str | None:
     """Explain how many stops could not be fit into the visit window."""
     skipped = sum(row.get(VISIT_ORDER_COLUMN) is None for row in plan)
