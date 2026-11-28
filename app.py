@@ -92,7 +92,14 @@ from food_tour.multi_food import (  # noqa: E402
     select_close_together_by_food,
 )
 from food_tour.hours import WEEKDAYS  # noqa: E402
-from food_tour.ranking import HOURS_JSON_COLUMN  # noqa: E402
+from food_tour.ranking import (  # noqa: E402
+    FOOD_REVIEW_SHARE_COLUMN,
+    FOOD_REVIEW_VOLUME_WEIGHT,
+    FOOD_SPECIALTY_WEIGHT,
+    HOURS_JSON_COLUMN,
+    SENTIMENT_WEIGHT,
+    SPECIALTY_FULL_SHARE,
+)
 from food_tour.restrooms import (  # noqa: E402
     NEAREST_RESTROOM_MAX_MILES,
     RESTROOM_RADIUS_MILES,
@@ -1634,6 +1641,7 @@ if active_step == STATS_STEP:
             column_config={
                 "food positive sentiment": st.column_config.NumberColumn(format="percent"),
                 "volume-adjusted sentiment": st.column_config.NumberColumn(format="percent"),
+                FOOD_REVIEW_SHARE_COLUMN: st.column_config.NumberColumn(format="percent"),
                 "food review stars": st.column_config.NumberColumn(format="%.2f"),
                 DISTANCE_COLUMN: st.column_config.NumberColumn(format="%.2f mi"),
                 HOURS_JSON_COLUMN: None,
@@ -1646,8 +1654,10 @@ if active_step == STATS_STEP:
             },
         )
         st.caption(
-            "Recommendation score: 45% volume-adjusted food sentiment, 40% "
-            "food-specific review volume, and 15% overall Yelp review volume."
+            f"Recommendation score: {SENTIMENT_WEIGHT:.0%} volume-adjusted food "
+            f"sentiment, {FOOD_REVIEW_VOLUME_WEIGHT:.0%} food-specific review "
+            f"volume, and {FOOD_SPECIALTY_WEIGHT:.0%} food specialty (full credit "
+            f"once {SPECIALTY_FULL_SHARE:.0%} of a place's reviews mention the food)."
         )
 
         if route_rows or skipped:

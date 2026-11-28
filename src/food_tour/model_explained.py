@@ -17,10 +17,13 @@ from typing import Any
 from .chains import REFERENCE_COUNT
 from .multi_food import food_color
 from .ranking import (
+    FOOD_REVIEW_SHARE_COLUMN,
     FOOD_REVIEW_VOLUME_WEIGHT,
-    OVERALL_REVIEW_VOLUME_WEIGHT,
+    FOOD_SPECIALTY_WEIGHT,
     PRIOR_STRENGTH,
     SENTIMENT_WEIGHT,
+    SPECIALTY_FULL_SHARE,
+    food_specialty,
 )
 from .restrooms import NEAREST_RESTROOM_MAX_MILES, RESTROOM_RADIUS_MILES
 from .review_highlights import MAX_REVIEWS_PER_BUSINESS
@@ -52,14 +55,14 @@ SCORE_LATEX = (
     r"\text{score} = 100\left("
     rf"{SENTIMENT_WEIGHT:.2f}\,\underbrace{{\frac{{p + k\,\bar{{s}}}}{{n + k}}}}_{{\text{{shrunk sentiment}}}}"
     rf" + {FOOD_REVIEW_VOLUME_WEIGHT:.2f}\,\underbrace{{\frac{{\ln(1+n)}}{{\ln(1+n_{{\max}})}}}}_{{\text{{food volume}}}}"
-    rf" + {OVERALL_REVIEW_VOLUME_WEIGHT:.2f}\,\underbrace{{\frac{{\ln(1+N)}}{{\ln(1+N_{{\max}})}}}}_{{\text{{overall volume}}}}"
+    rf" + {FOOD_SPECIALTY_WEIGHT:.2f}\,\underbrace{{\min\left(1, \frac{{n/N}}{{{SPECIALTY_FULL_SHARE:g}}}\right)}}_{{\text{{food specialty}}}}"
     r"\right)"
 )
 
 SEGMENTS = (
     ("sentiment", "Shrunk food sentiment", SENTIMENT_WEIGHT),
     ("food-volume", "Food review volume", FOOD_REVIEW_VOLUME_WEIGHT),
-    ("overall-volume", "Overall Yelp volume", OVERALL_REVIEW_VOLUME_WEIGHT),
+    ("specialty", "Food specialty", FOOD_SPECIALTY_WEIGHT),
 )
 
 
@@ -71,13 +74,12 @@ def score_components(ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Split each ranked row's score into its three weighted parts (in points).
 
     ``ranked`` must be the full output of ``rank_restaurants`` for one search,
-    because the volume terms are scaled by the largest counts in that pool.
+    because the food volume term is scaled by the largest count in that pool.
     The three parts add up to the row's recommendation score, up to rounding.
     """
     if not ranked:
         return []
     max_mentions = max(int(row["matching food reviews"]) for row in ranked)
-    max_overall = max(int(row["overall Yelp reviews"]) for row in ranked)
 
     def log_share(value: int, largest: int) -> float:
         return math.log1p(value) / math.log1p(largest) if largest > 0 else 0.0
@@ -89,9 +91,9 @@ def score_components(ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "food-volume": 100
             * FOOD_REVIEW_VOLUME_WEIGHT
             * log_share(int(row["matching food reviews"]), max_mentions),
-            "overall-volume": 100
-            * OVERALL_REVIEW_VOLUME_WEIGHT
-            * log_share(int(row["overall Yelp reviews"]), max_overall),
+            "specialty": 100
+            * FOOD_SPECIALTY_WEIGHT
+            * food_specialty(float(row[FOOD_REVIEW_SHARE_COLUMN])),
         }
         breakdown.append(
             {
@@ -158,7 +160,7 @@ PIPELINE = (
     ("2", "Match foods", "Find the 7 signature foods with aliases and conservative fuzzy matching"),
     ("3", "Score sentences", "TF-IDF + logistic regression labels each food sentence negative, neutral or positive"),
     ("4", "Aggregate", "Count positive, neutral and negative mentions per business and food"),
-    ("5", "Rank", "Shrunk sentiment plus log-scaled volume gives one score per restaurant"),
+    ("5", "Rank", "Shrunk sentiment, log-scaled volume and food specialty give one score per restaurant"),
     ("6", "Build the tour", "Distance, chain, hours and routing rules turn the ranking into a walk"),
 )
 
@@ -222,7 +224,7 @@ def ranking_intro_html() -> str:
   <p>Each restaurant that matches the search gets a 0-100 score built from three parts. The
   pool for the prior and the maximums is the set of restaurants that pass the current filters
   (food, minimum reviews, open-only and visit window).</p>
-  <div class="mx-weights" role="img" aria-label="Score weights: {_percent(SENTIMENT_WEIGHT)} sentiment, {_percent(FOOD_REVIEW_VOLUME_WEIGHT)} food review volume, {_percent(OVERALL_REVIEW_VOLUME_WEIGHT)} overall volume">
+  <div class="mx-weights" role="img" aria-label="Score weights: {_percent(SENTIMENT_WEIGHT)} sentiment, {_percent(FOOD_REVIEW_VOLUME_WEIGHT)} food review volume, {_percent(FOOD_SPECIALTY_WEIGHT)} food specialty">
     {"".join(f'<span class="mx-seg-{key}" style="flex: {weight}">{_percent(weight)} {escape(label)}</span>' for key, label, weight in SEGMENTS)}
   </div>
 </section>
@@ -257,8 +259,9 @@ def ranking_terms_html(
       <li><i>p</i>: food mentions the model scored positive; <i>n</i>: all food mentions.</li>
       <li><i>s&#772;</i>: positive share across the whole pool (the prior mean). {prior_text}</li>
       <li><i>k</i> = {PRIOR_STRENGTH}: prior strength, in pseudo-reviews.</li>
-      <li><i>N</i>: the restaurant's total Yelp reviews, for any food.</li>
-      <li>Maximums are taken over the same pool, so volume terms run from 0 to 1.</li>
+      <li><i>N</i>: the restaurant's total Yelp reviews, for any food, so <i>n</i>/<i>N</i> is the
+        share of its reviews that mention this food.</li>
+      <li>The volume maximum is taken over the same pool, so every term runs from 0 to 1.</li>
     </ul>
   </div>
   <div class="mx-card">
@@ -266,9 +269,15 @@ def ranking_terms_html(
     <ul>
       <li><b>Shrinkage.</b> A beta-binomial style posterior mean pulls small samples toward the
         pool average. Two glowing mentions cannot beat 300 that are 85% positive.</li>
+      <li><b>Sentiment first.</b> The largest weight goes to what reviewers say about the food,
+        so a well-loved spot beats a merely famous one.</li>
       <li><b>Log volume.</b> Rewards credible evidence with diminishing returns, so the busiest
         place does not win on size alone.</li>
-      <li><b>Overall volume.</b> A small tie-breaker for established, findable businesses.</li>
+      <li><b>Food specialty.</b> Full credit once {_percent(SPECIALTY_FULL_SHARE)} of a place's
+        reviews mention the food. Water-ice stands and pretzel bakeries get full credit; a food
+        hall like Reading Terminal Market, whose reviews cover dozens of vendors, or a sit-down
+        restaurant that serves the food on the side, gets partial credit. It replaced an
+        overall-review-volume term that let the biggest venues rank high for every food.</li>
       <li><b>Hand-set weights.</b> There is no ground-truth "best stop" label to learn weights
         from, so they are fixed and shown openly rather than fitted.</li>
     </ul>
@@ -330,10 +339,14 @@ DECISIONS = (
     (
         "Rule-based food matching",
         "Curated aliases (\"wooder ice\", \"gelati\"), plural forms, and fuzzy matching only for "
-        "distinctive food words (similarity of at least 0.84, same first letter).",
+        "distinctive food words (similarity of at least 0.84, same first letter). Context rules "
+        "then drop comparisons (\"fancier than a cheesesteak\"), pretzel buns and pretzel ice "
+        "cream flavors, Chinese roast pork and other pork sandwiches, and look-alike words such "
+        "as \"gelatin\" and \"scraped\".",
         "Every match can be traced to a rule and the whole corpus runs offline. Precision beats "
         "recall here: a missed mention lowers volume a little, a false one adds a wrong stop.",
-        "Some false positives remain, for example a Japanese restaurant matching Water Ice.",
+        "Some false positives remain, such as a dessert shop review that mentions a roast pork "
+        "sandwich from a stall next door. The food specialty term keeps them from ranking high.",
     ),
     (
         "Distance filter instead of K-means",
@@ -438,8 +451,8 @@ def limitations_html() -> str:
       measure sentence-level accuracy directly.</li>
     <li>Score weights are fixed by judgement; a sensitivity check or a short user study would
       show how much the rankings depend on them.</li>
-    <li>Next up: seed "close to each other" tours from several top restaurants, schedule with real
-      walking times, and review food-matching false positives.</li>
+    <li>Next up: seed "close to each other" tours from several top restaurants and schedule with
+      real walking times.</li>
   </ul>
 </section>
 """

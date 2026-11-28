@@ -60,8 +60,15 @@ class ScoreComponentTests(unittest.TestCase):
 
     def test_largest_pool_member_gets_full_volume_points(self) -> None:
         top = next(item for item in score_components(RANKED) if item["business_id"] == "a")
-        self.assertAlmostEqual(top["parts"]["food-volume"], 40.0)
-        self.assertAlmostEqual(top["parts"]["overall-volume"], 15.0)
+        self.assertAlmostEqual(top["parts"]["food-volume"], 30.0)
+
+    def test_specialty_points_follow_the_share_of_reviews(self) -> None:
+        parts = {item["business_id"]: item["parts"] for item in score_components(RANKED)}
+        # 200 of 2,000 reviews is 10%, which is 40% of full credit (25%).
+        self.assertAlmostEqual(parts["a"]["specialty"], 15.0 * 0.4)
+        # 3 of 40 reviews is 7.5%; 40 of 300 is about 13%.
+        self.assertAlmostEqual(parts["b"]["specialty"], 15.0 * 0.3)
+        self.assertAlmostEqual(parts["c"]["specialty"], 15.0 * (40 / 300) / 0.25, places=2)
 
     def test_prior_is_the_pooled_positive_share(self) -> None:
         self.assertAlmostEqual(prior_positive_share(RANKED), 183 / 243, places=3)
@@ -81,7 +88,7 @@ class ContentTests(unittest.TestCase):
 
     def test_weights_come_from_the_ranking_module(self) -> None:
         html = ranking_intro_html()
-        for label in ("45% Shrunk food sentiment", "40% Food review volume", "15% Overall Yelp volume"):
+        for label in ("55% Shrunk food sentiment", "30% Food review volume", "15% Food specialty"):
             self.assertIn(label, html)
         self.assertIn("<i>k</i> = 20", ranking_terms_html(0.8, "Hoagie"))
         self.assertIn("about 80%", ranking_terms_html(0.8, "Hoagie"))

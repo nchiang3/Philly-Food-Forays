@@ -38,6 +38,11 @@ The Yelp source and derived datasets remain local and are excluded from Git.
 - Curated alternative names, including `Italian ice`, `wooder ice`, and `gelati`
 - Plural forms
 - Conservative fuzzy matching for modest misspellings
+- Context rules that drop mentions that are not the food itself: comparisons
+  ("fancier than a cheesesteak", "instead of a hoagie"), pretzel buns, crusts
+  and pretzel ice cream flavors, Chinese roast pork (noodle soup, dim sum,
+  banh mi) and other pork sandwiches (pulled, BBQ, Cuban), and words that only
+  look like a food ("gelatin" is not gelati, "scraped" is not scrapple)
 - Sentence extraction so sentiment is evaluated around the named food
 
 This component is rule-based by design. It is easier to inspect and explain
@@ -70,14 +75,20 @@ achieved approximately 77% accuracy on a balanced local test set.
 
 `src/food_tour/ranking.py` creates an explainable recommendation score:
 
-- 45% volume-adjusted food-specific sentiment
-- 40% number of food-specific reviews
-- 15% overall Yelp review volume
+- 55% volume-adjusted food-specific sentiment
+- 30% number of food-specific reviews (log-scaled)
+- 15% food specialty: the share of the restaurant's reviews that mention the
+  food, with full credit once 25% of them do
 
 Bayesian adjustment prevents a restaurant with a tiny perfect sample from
 outranking an established restaurant with hundreds of strong reviews.
 Logarithmic volume scaling prevents the largest restaurant from winning only
-because it has the most reviews.
+because it has the most reviews. The specialty term replaced an overall Yelp
+review volume term (15%) that put Reading Terminal Market, a food hall whose
+5,721 reviews cover dozens of vendors, in the top three for five of the seven
+foods. Water-ice stands and pretzel bakeries get full specialty credit, while
+food halls and restaurants that mention a food in passing get partial credit.
+The weights live in `ranking.py` and can be tuned there.
 
 ## Streamlit application
 
@@ -479,7 +490,7 @@ its content:
   model, an explanation of the shrinkage and log-volume terms, and the
   alternatives considered.
 - **Live score breakdown.** Stacked bars split each current tour stop's
-  score into its sentiment, food-volume, and overall-volume points.
+  score into its sentiment, food-volume, and food-specialty points.
 - **Design decisions.** What, why, and trade-off cards for food matching,
   the distance filter versus K-means, greedy "close to each other" selection,
   the fewer-stops warning, opening-hours ordering, the walking order, chain
@@ -508,7 +519,5 @@ from the ranking module, and HTML escaping.
   South Philadelphia.
 - Custom starting point: type an address or use the browser's location instead
   of picking a landmark
-- Review food-matching false positives found while testing distance filters
-  (for example, Morimoto appearing among Water Ice results)
 - Load files automatically from `data/processed/` when running locally, so
   teammates skip the upload step

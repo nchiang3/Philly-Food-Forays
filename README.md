@@ -213,11 +213,14 @@ aliases, and tolerates modest misspellings for:
 The locally trained model, evaluation report, and Yelp-derived summary remain
 excluded from Git. The scripts and matching rules are version-controlled.
 
-Restaurant recommendations use an explainable weighted score: 45% Bayesian
-food-specific sentiment, 40% food-specific review volume, and 15% overall Yelp
-review volume. Logarithmic volume scaling prevents the largest restaurant from
-automatically winning while ensuring that a tiny perfect sample cannot dominate
-hundreds of consistently positive reviews.
+Restaurant recommendations use an explainable weighted score: 55% Bayesian
+food-specific sentiment, 30% food-specific review volume, and 15% food
+specialty (the share of a restaurant's reviews that mention the food, with
+full credit at 25%). Logarithmic volume scaling prevents the largest restaurant
+from automatically winning while ensuring that a tiny perfect sample cannot
+dominate hundreds of consistently positive reviews. The specialty term keeps
+multi-vendor food halls such as Reading Terminal Market, and restaurants that
+mention a food only in passing, from ranking high for every food.
 
 ## Project Status
 
