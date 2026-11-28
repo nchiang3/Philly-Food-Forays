@@ -117,29 +117,130 @@
     overflow-wrap: anywhere;
 }
 
-.restaurant-preview {
-    width: 100%;
-    border-collapse: collapse;
-    background: #fff;
-    font-size: 0.9rem;
+/* Editable tour lists (Plan your tour and Preview the map) */
+.st-key-tour-list-picks {
+    border-top: 0.25rem solid #2c629b;
 }
 
-.restaurant-preview th,
-.restaurant-preview td {
-    padding: 0.55rem 0.65rem;
-    border-bottom: 1px solid #e0e9f2;
-    text-align: left;
+.st-key-tour-list-alternates {
+    background: #fbf8f6;
+}
+
+[class*="st-key-tour-list"] [data-testid="stHorizontalBlock"]:has(.tour-row) {
+    padding-block: 0.3rem;
+    border-bottom: 1px solid #f0e4df;
+}
+
+.tour-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.tour-row-num {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    border-radius: 50%;
+    color: #fff;
+    background: #2c629b;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.tour-row-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.tour-row-name {
+    color: #302021;
+    font-weight: 600;
+    line-height: 1.3;
     overflow-wrap: anywhere;
 }
 
-.restaurant-preview th {
-    color: #204c78;
-    background: #e7f1fa;
+.tour-row-address {
+    color: #6b5554;
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
 }
 
-.restaurant-preview .alternate {
-    color: #606670;
-    background: #f5f6f8;
+.tour-row-tag {
+    display: inline-block;
+    margin-inline-start: 0.45rem;
+    padding: 0.05rem 0.5rem;
+    border-radius: 999px;
+    color: #1f5f3a;
+    background: #e4f3e8;
+    font-size: 0.72rem;
+    font-weight: 600;
+    vertical-align: 0.1em;
+}
+
+.tour-row-warn {
+    color: #8a4b1f;
+    background: #fff1e6;
+}
+
+.tour-row-score {
+    flex: none;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    color: #851d2e;
+    background: #f8e9e7;
+    font-size: 0.8rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.tour-row-sr,
+[class*="st-key-tour_btn_"] button [data-testid="stMarkdownContainer"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+[class*="st-key-tour_btn_"] {
+    display: flex;
+    justify-content: flex-end;
+}
+
+[class*="st-key-tour_btn_"] button {
+    width: 2.1rem;
+    height: 2.1rem;
+    min-height: 0;
+    padding: 0;
+    border-color: #e3d6d2;
+    border-radius: 50%;
+    color: #6b5554;
+    background: #fff;
+}
+
+[class*="st-key-tour_btn_remove_"] button:not(:disabled):hover,
+[class*="st-key-tour_btn_mapremove_"] button:not(:disabled):hover {
+    border-color: #a62336;
+    color: #a62336;
+    background: #fbe9eb;
+}
+
+[class*="st-key-tour_btn_add_"] button {
+    border-color: #a8c2da;
+    color: #2c629b;
+}
+
+[class*="st-key-tour_btn_add_"] button:not(:disabled):hover,
+[class*="st-key-tour_btn_up_"] button:not(:disabled):hover,
+[class*="st-key-tour_btn_down_"] button:not(:disabled):hover {
+    border-color: #2c629b;
+    color: #2c629b;
+    background: #e7f1fa;
 }
 
 .st-key-previous_step button,
