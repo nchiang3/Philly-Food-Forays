@@ -353,7 +353,8 @@ DECISIONS = (
     (
         "Distance filter instead of K-means",
         "Two modes: every stop within the limit of every other stop, or every stop within the "
-        "limit of a start. Straight-line haversine miles from Yelp coordinates.",
+        "limit of a start. Straight-line haversine miles from Yelp coordinates. On by default "
+        "at 1 mile; a tour with more than 3 miles of walking gets a warning on the map.",
         "Clustering groups places by location but does not pick which top places to visit. A "
         "direct distance constraint on the ranked list answers the tourist's question.",
         "Straight lines understate walks by about 20-40%, which the app notes.",
@@ -405,7 +406,8 @@ DECISIONS = (
         "times now drive the itinerary, the stop notes and every export (calendar, PDF, Word, "
         "email).",
         "Routed minutes assume a steady 3 mph and no waits at crossings or lines. When the routing "
-        "service is down, the detour estimate is used instead.",
+        "service is down, the detour estimate is used instead, and the app waits 5 minutes "
+        "before asking the service again so pages don't stall on timeouts.",
     ),
     (
         "Shortest walking order",

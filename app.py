@@ -115,6 +115,7 @@ from food_tour.route import (  # noqa: E402
     WALK_ORDER_COLUMN,
     add_route_legs,
     google_maps_walking_urls,
+    long_walk_message,
     map_markers,
     map_view,
     order_walking_route,
@@ -142,7 +143,11 @@ from food_tour.tour_edits import (  # noqa: E402
     apply_order,
 )
 from food_tour import model_explained  # noqa: E402
-from food_tour.walking import WalkingRoute, fetch_walking_route  # noqa: E402
+from food_tour.walking import (  # noqa: E402
+    RoutingOutage,
+    WalkingRoute,
+    fetch_walking_route,
+)
 from food_tour.schedule import (  # noqa: E402
     ARRIVAL_COLUMN,
     DEFAULT_MINUTES_PER_STOP,
@@ -483,17 +488,52 @@ def _cached_walking_route(points: tuple[tuple[float, float], ...]) -> WalkingRou
     return walking
 
 
+@st.cache_resource
+def routing_outage() -> RoutingOutage:
+    """One shared record of routing failures for every visitor of the app."""
+    return RoutingOutage()
+
+
 def get_walking_route(
     points: list[tuple[float, float]],
 ) -> WalkingRoute | None:
-    """Street walking route for ``points``, cached for a day; None on failure."""
+    """Street walking route for ``points``, cached for a day; None on failure.
+
+    Routes already cached are always used. After a failed request, new
+    routes aren't requested for a few minutes, so an outage doesn't make
+    every click wait for the server to time out.
+    """
     if len(points) < 2:
         return None
     rounded = tuple((round(lat, 6), round(lng, 6)) for lat, lng in points)
+    outage = routing_outage()
     try:
-        return _cached_walking_route(rounded)
+        if outage.active():
+            # Only a cached route can be used now. Streamlit has no "peek",
+            # so skip the call entirely while the outage lasts.
+            return _cached_route_if_known(rounded)
+        walking = _cached_walking_route(rounded)
     except RoutingUnavailable:
+        outage.record_failure()
         return None
+    outage.record_success()
+    _known_routes().add(rounded)
+    return walking
+
+
+@st.cache_resource
+def _known_routes() -> set:
+    """Point tuples whose route is in the day-long cache."""
+    return set()
+
+
+def _cached_route_if_known(rounded) -> WalkingRoute | None:
+    if rounded in _known_routes():
+        try:
+            return _cached_walking_route(rounded)
+        except RoutingUnavailable:
+            return None
+    return None
 
 
 def show_tour_map(
@@ -1206,7 +1246,13 @@ distance_panel = content if active_step == 2 else planner_distance_panel
 
 with distance_panel, st.container(border=True, key="distance-filters"):
     filter_by_distance = st.toggle(
-        "Keep top spots within walking distance", key="filter_by_distance"
+        "Keep top spots within walking distance",
+        value=True,
+        key="filter_by_distance",
+        help=(
+            "On by default, so the tour is walkable. Turn it off to see the "
+            "top spots anywhere in the city."
+        ),
     )
     distance_mode = st.radio(
         "Measure distance",
@@ -1440,6 +1486,14 @@ if active_step == 2:
             else:
                 st.metric("Total walk (straight line)", f"{total_miles:.2f} mi")
                 path = route_path(route_rows, route_start)
+            long_walk = long_walk_message(
+                total_miles,
+                walking.total_minutes if walking is not None else None,
+                filter_by_distance,
+                straight_line=walking is None,
+            )
+            if long_walk:
+                st.warning(long_walk)
             stop_points = [(float(row["latitude"]), float(row["longitude"])) for row in route_rows]
             restrooms = nearby_restrooms(path, stop_points) if show_restrooms else []
             if restrooms:
@@ -1507,7 +1561,9 @@ if active_step == 2:
                 st.info(
                     "Street walking routes are unavailable right now (the free "
                     "routing service didn't respond), so the map shows straight "
-                    "lines between stops. Real walks are usually 20-40% longer. "
+                    "lines between stops and visit times use an estimate. Real "
+                    "walks are usually 20-40% longer. The app tries the service "
+                    "again in a few minutes. "
                     "The Google Maps link still gives turn-by-turn walking "
                     "directions."
                 )
