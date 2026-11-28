@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 from base64 import b64encode
 from datetime import date, time
 from html import escape
@@ -13,7 +14,39 @@ import pydeck as pdk
 import streamlit as st
 
 APP_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(APP_DIR / "src"))
+SRC_DIR = APP_DIR / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+
+def forget_stale_modules() -> None:
+    """Re-import ``food_tour`` after its code changes on disk.
+
+    Streamlit reruns this script on every update but keeps modules it
+    already imported. After a deploy pulls new code, the new app.py would
+    otherwise meet the old ``food_tour`` modules and fail to import names
+    that only exist in the new code.
+    """
+    stamp = tuple(
+        sorted(
+            (path.name, path.stat().st_mtime_ns)
+            for path in (SRC_DIR / "food_tour").glob("*.py")
+        )
+    )
+    # Sessions run in threads; one lock (kept on ``sys`` so it outlives
+    # reruns) stops two sessions from clearing modules at the same time.
+    lock = sys.__dict__.setdefault("_food_tour_reload_lock", threading.Lock())
+    with lock:
+        package = sys.modules.get("food_tour")
+        if package is not None and getattr(package, "_source_stamp", None) != stamp:
+            for name in [n for n in sys.modules if n == "food_tour" or n.startswith("food_tour.")]:
+                sys.modules.pop(name, None)
+        import food_tour
+
+        food_tour._source_stamp = stamp
+
+
+forget_stale_modules()
 
 from food_tour.data_access import (  # noqa: E402
     DatasetValidationError,
