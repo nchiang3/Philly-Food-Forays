@@ -6,11 +6,27 @@ from src.food_tour.data_access import (
     DatasetValidationError,
     load_food_sentiment,
     load_restaurants,
+    load_review_highlights,
     summarize_reviews,
 )
 
 
 class DataAccessTests(unittest.TestCase):
+    def test_loads_compact_highlights_by_food_and_restaurant(self) -> None:
+        summary = {"review_count": 4, "positive_share": 0.75, "themes": [["bread", 2]]}
+        content = {
+            "Philly Cheesesteak": {"1": {**summary, "praise": ["unused quote"]}},
+            "Tomato Pie": {"1": {**summary, "themes": [["sauce", 3]]}},
+        }
+        highlights = load_review_highlights(io.BytesIO(json.dumps(content).encode()))
+        self.assertEqual(highlights["Philly Cheesesteak"]["1"], summary)
+        self.assertEqual(highlights["Tomato Pie"]["1"]["themes"], [["sauce", 3]])
+
+    def test_rejects_invalid_compact_highlights(self) -> None:
+        for payload in (b"{", b"[]", b'{"Philly Cheesesteak": {"1": {"review_count": true}}}'):
+            with self.subTest(payload=payload), self.assertRaises(DatasetValidationError):
+                load_review_highlights(io.BytesIO(payload))
+
     def test_loads_valid_restaurant_csv(self) -> None:
         fields = [
             "business_id",

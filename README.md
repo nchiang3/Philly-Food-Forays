@@ -176,8 +176,22 @@ streamlit run app.py
 ```
 
 The app asks each user to upload their locally generated restaurant CSV and
-compact `food_sentiment.csv`. The review JSONL is optional and is only needed
-for training or validation. Uploaded files remain temporary session inputs;
+compact `food_sentiment.csv`. For dish-specific highlights in Stop details,
+upload either a compact highlights JSON or the full review JSONL. To generate
+the compact file locally from the processed datasets, run this from the
+repository root:
+
+```powershell
+python -m scripts.build_review_highlights
+```
+
+By default this writes aggregate highlights for the top 15 cheesesteak
+restaurants to `data/processed/review_highlights.json`. Use `--help` for
+other foods and options. Upload the JSON under Instructions. For stops the
+compact file does not cover, the optional review JSONL can still generate
+highlights on demand.
+
+Uploaded files remain temporary session inputs;
 they are not stored in Git or bundled with the application. The project-level
 Streamlit configuration allows the approximately 535 MB review file to pass the
 default 200 MB upload ceiling when it is needed.
