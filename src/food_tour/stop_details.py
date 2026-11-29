@@ -87,7 +87,7 @@ def planned_visits(
     default the walks are the route legs on the rows (see
     :func:`food_tour.schedule.route_leg_travel`), the same times the app
     schedules with, so it matches :func:`food_tour.schedule.schedule_in_order`.
-    A stop the plan could not reach gets ``None``.
+    A stop whose full stay does not fit gets ``None``.
     """
     travel = travel or route_leg_travel(scheduled)
     window_end = _minutes(end_time)
@@ -96,7 +96,9 @@ def planned_visits(
     visits: list[PlannedVisit | None] = []
     for stop in scheduled:
         ready = round(clock + travel(previous, stop))
-        visit = earliest_visit(stop.get(hours_key), weekday, ready, window_end)
+        visit = earliest_visit(
+            stop.get(hours_key), weekday, ready, window_end, minutes_per_stop
+        )
         if visit is None:
             visits.append(None)
             continue
@@ -217,11 +219,9 @@ def timing_notes(
             notes.append(
                 TimingNote(
                     WARNING,
-                    f"Not open when the tour would get there. On {weekday} "
-                    f"it's {_hours_phrase(day_hours)}, and it closes at "
-                    f"{format_clock(max(closings))}, before the other stops "
-                    f"in your {window} window are done at {minutes_per_stop} "
-                    f"minutes each plus the walks between them. It's left off "
+                    f"The full {minutes_per_stop}-minute stay doesn't fit. On "
+                    f"{weekday} it's {_hours_phrase(day_hours)}, and it closes at "
+                    f"{format_clock(max(closings))}. It's left off "
                     f"the map. Try fewer minutes per stop, fewer stops, or an "
                     f"earlier start.",
                 )
@@ -232,8 +232,8 @@ def timing_notes(
                     WARNING,
                     f"Doesn't fit the tour plan. On {weekday} it's "
                     f"{_hours_phrase(day_hours)}, but at {minutes_per_stop} "
-                    f"minutes per stop plus walking, the other stops fill your "
-                    f"{window} window first. It's left off the map. Try fewer minutes "
+                    f"minutes per stop plus walking, the full stay doesn't fit your "
+                    f"{window} window. It's left off the map. Try fewer minutes "
                     f"per stop, fewer stops, or a later end time.",
                 )
             )
