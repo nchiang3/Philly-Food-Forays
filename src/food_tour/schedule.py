@@ -46,16 +46,17 @@ def earliest_visit(
     weekday: str,
     not_before: int,
     window_end: int,
+    minutes_per_stop: int = 0,
 ) -> tuple[int, int] | None:
-    """Return ``(arrival, closing)`` for the first open moment at or after
-    ``not_before`` and before ``window_end``, in minutes after midnight.
+    """Return ``(arrival, closing)`` for the first opening that fits the stay.
 
-    Returns ``None`` when the business does not open again before the window
-    ends (or has no usable hours).
+    Arrival is at or after ``not_before``, in minutes after midnight.
+    The stay may end exactly at closing or at the end of the tour window.
     """
     for open_start, open_end in open_intervals(hours_json, weekday):
         arrival = max(not_before, open_start)
-        if arrival < open_end and arrival < window_end:
+        deadline = min(open_end, window_end)
+        if arrival < deadline and arrival + minutes_per_stop <= deadline:
             return arrival, open_end
     return None
 
@@ -182,7 +183,9 @@ def _in_order(
     for stop in stops:
         walk = travel(previous, stop)
         ready = round(clock + walk)
-        visit = earliest_visit(stop.get(hours_key), weekday, ready, window_end)
+        visit = earliest_visit(
+            stop.get(hours_key), weekday, ready, window_end, minutes_per_stop
+        )
         if visit is None:
             skipped.append(stop)
             continue
@@ -225,7 +228,9 @@ def _soonest_first(
             if first is not None and not order and rank != first:
                 continue
             ready = round(clock + travel(previous, stop))
-            visit = earliest_visit(stop.get(hours_key), weekday, ready, window_end)
+            visit = earliest_visit(
+                stop.get(hours_key), weekday, ready, window_end, minutes_per_stop
+            )
             if visit is None:
                 continue
             arrival, closing = visit
@@ -264,7 +269,7 @@ def plan_visit_order(
     Each stop takes ``minutes_per_stop``, and then the tour walks to the
     next one. Walking times come from ``travel``; by default they are
     estimated from straight-line distances (from ``start`` for the first
-    stop, when given). A stop must be reached before it closes and before
+    stop, when given). The full stay must fit before closing and finish by
     ``end_time``. Several candidate orders are scheduled and compared:
 
     * opening hours first: the next stop is always the one that can be
@@ -334,8 +339,8 @@ def schedule_in_order(
 
     This is for an order the person chose, and for re-timing a planned order
     with street walking times. Each stop is visited at the first open moment
-    after the previous visit and the walk from it. A stop that can't be
-    reached before it closes or before ``end_time`` is skipped (listed last,
+    after the previous visit and the walk from it. A stop that can't fit
+    the full stay by closing or ``end_time`` is skipped (listed last,
     as in :func:`plan_visit_order`) and the clock does not move for it.
     """
     window_start, window_end = _check_window(start_time, end_time, minutes_per_stop)

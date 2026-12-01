@@ -133,7 +133,7 @@ class TimingNotesTests(unittest.TestCase):
     def test_stop_that_does_not_fit_and_closes_early(self) -> None:
         notes = notes_for(stop("Lunch", "11:0-14:0"), None, scheduled=False)
         self.assertEqual(notes[0].level, WARNING)
-        self.assertIn("Not open when the tour would get there", notes[0].text)
+        self.assertIn("The full", notes[0].text)
         self.assertIn("it's open 11:00 AM–2:00 PM, and it closes at 2:00 PM", notes[0].text)
         self.assertIn("left off the map", notes[0].text)
 

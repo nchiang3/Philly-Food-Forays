@@ -40,6 +40,10 @@ class EarliestVisitTests(unittest.TestCase):
     def test_none_without_hours(self) -> None:
         self.assertIsNone(earliest_visit(None, "Monday", 12 * 60, 17 * 60))
 
+    def test_waits_for_next_opening_if_first_cannot_fit_the_stay(self) -> None:
+        hours = '{"Monday": "11:0-12:10,13:0-14:0"}'
+        self.assertEqual(earliest_visit(hours, "Monday", 720, 840, 30), (780, 840))
+
 
 class PlanVisitOrderTests(unittest.TestCase):
     def test_open_at_start_first_and_later_openings_after(self) -> None:
@@ -73,16 +77,17 @@ class PlanVisitOrderTests(unittest.TestCase):
         plan = plan_visit_order(stops, "Monday", time(12, 0), time(17, 0), 30)
         self.assertEqual(names(plan), ["Closes Soon", "All Day", "Also All Day"])
 
-    def test_stop_that_closes_before_it_can_be_reached_is_listed_last(self) -> None:
+    def test_stop_without_enough_time_for_full_stay_is_listed_last(self) -> None:
         stops = [
             stop("Long Lunch", "11:0-17:0"),
-            stop("Short Window", "11:0-12:30"),
+            stop("Short Window", "11:0-12:10"),
             stop("Another", "11:0-17:0"),
         ]
-        # Short Window closes soonest, so it goes first and fits.
-        plan = plan_visit_order(stops, "Monday", time(12, 0), time(17, 0), 60)
-        self.assertEqual(names(plan)[0], "Short Window")
+        plan = plan_visit_order(stops, "Monday", time(12, 0), time(17, 0), 30)
+        self.assertEqual(names(plan), ["Long Lunch", "Another", "Short Window"])
+        self.assertEqual([row[VISIT_ORDER_COLUMN] for row in plan], [1, 2, None])
 
+    def test_stop_that_closes_before_it_can_be_reached_is_listed_last(self) -> None:
         stops = [stop("Long Lunch", "11:0-17:0"), stop("Gone", "11:0-12:0")]
         plan = plan_visit_order(stops, "Monday", time(12, 0), time(17, 0), 60)
         self.assertEqual(names(plan), ["Long Lunch", "Gone"])
@@ -152,7 +157,7 @@ class GeographicVisitOrderTests(unittest.TestCase):
         # The far end only opens late in the window, so it must come last.
         stops[0] = placed("South", "16:0-22:0", 39.92, -75.16)
         plan = plan_visit_order(
-            stops, "Monday", time(12, 0), time(17, 0), 45, start=(39.915, -75.16)
+            stops, "Monday", time(12, 0), time(18, 0), 45, start=(39.915, -75.16)
         )
         self.assertEqual(names(plan)[-1], "South")
         self.assertTrue(all(row[VISIT_ORDER_COLUMN] for row in plan))
@@ -160,7 +165,7 @@ class GeographicVisitOrderTests(unittest.TestCase):
     def test_never_fits_fewer_stops_than_opening_hours_order(self) -> None:
         stops = [
             placed("Near Late", "11:0-17:0", 39.951, -75.16),
-            placed("Far Short", "11:0-12:30", 39.99, -75.16),
+            placed("Far Short", "11:0-13:0", 39.99, -75.16),
             placed("Near Two", "11:0-17:0", 39.952, -75.16),
         ]
         # The shortest walk saves the far stop for last, after it closes. The
@@ -209,6 +214,21 @@ class WalkingTimeTests(unittest.TestCase):
 
     def test_straight_line_leg_without_street_minutes(self) -> None:
         self.assertAlmostEqual(leg_walk_minutes({LEG_COLUMN: 1.0}), 26.0)
+
+    def test_street_walk_can_make_the_full_stay_overrun_the_window(self) -> None:
+        rows = add_route_legs(
+            [
+                placed("First", "11:0-12:30", 39.95, -75.16),
+                placed("Second", self.ALL_DAY, 39.96, -75.16),
+            ]
+        )
+        args = (rows, "Monday", time(12, 0), time(13, 18), 30)
+        estimated = schedule_in_order(*args)
+        self.assertEqual([row[VISIT_ORDER_COLUMN] for row in estimated], [1, 2])
+
+        rows[1][WALK_MINUTES_COLUMN] = 19
+        street = schedule_in_order(*args, travel=route_leg_travel(rows))
+        self.assertEqual([row[VISIT_ORDER_COLUMN] for row in street], [1, None])
 
     def test_skipped_stop_walks_straight_to_the_next(self) -> None:
         rows = add_route_legs(
