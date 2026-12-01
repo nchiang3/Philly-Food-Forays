@@ -52,6 +52,7 @@ from food_tour.data_access import (  # noqa: E402
     DatasetValidationError,
     load_food_sentiment,
     load_restaurants,
+    load_review_highlights as load_compact_review_highlights,
     summarize_reviews,
 )
 from food_tour.distance import (  # noqa: E402
@@ -260,8 +261,8 @@ def change_step(step: int) -> None:
     st.session_state["active_step"] = step
 
 
-def load_session_csv(upload, loader, cache_key):
-    """Reuse parsed rows within this session until the uploaded file changes."""
+def load_session_dataset(upload, loader, cache_key):
+    """Reuse parsed data within this session until the uploaded file changes."""
     if upload is None:
         st.session_state.pop(cache_key, None)
         return None, None
@@ -746,8 +747,8 @@ def show_review_highlights(summary, food: str) -> None:
         )
         lines.append(f"Words reviewers use most often with it: {themes}.")
     st.markdown("  \n".join(lines))
-    for icon, quotes in (("👍", summary["praise"]), ("👎", summary["critiques"])):
-        for quote in quotes:
+    for icon, field in (("👍", "praise"), ("👎", "critiques")):
+        for quote in summary.get(field, ()):
             st.markdown(
                 f"> {icon} “{quote['text']}” "
                 f"({quote['stars']:.0f}★, {quote['date']})"
@@ -764,6 +765,7 @@ def show_stop_details(
     planned_window: tuple | None,
     distance_start_label: str | None,
     review_file,
+    compact_highlights: dict,
 ) -> None:
     """One card per stop, numbered like the map, then stops left off the map."""
     tour = route_rows + skipped
@@ -779,14 +781,19 @@ def show_stop_details(
         "picked comes from its ranking scores; hours and addresses come from "
         "the Yelp Open Dataset snapshot, so check before you go."
     )
-    if review_file is None:
-        st.info(
-            "Upload the optional review JSONL on the Instructions step to see "
-            "what reviewers say about each stop's "
-            f"{'food' if multi_food_tour else food}."
-        )
-    elif st.button("Summarize reviews for these stops", type="primary"):
-        load_review_highlights(review_file, tour, food)
+    missing_highlights = [
+        row
+        for row in tour
+        if row["business_id"] not in compact_highlights.get(row_food(row, food), {})
+    ]
+    if missing_highlights:
+        if review_file is None:
+            st.info(
+                "Some stops have no review highlights. On Instructions, upload a "
+                "compact highlights JSON that covers these stops or the full review JSONL."
+            )
+        elif st.button("Summarize reviews for uncovered stops", type="primary"):
+            load_review_highlights(review_file, missing_highlights, food)
 
     cards = [
         (position, row, visit, True)
@@ -842,8 +849,10 @@ def show_stop_details(
                 )
                 st.markdown("\n".join(f"- {reason}" for reason in reasons))
                 stop_food = row_food(row, food)
+                business_id = row["business_id"]
+                summary = compact_highlights.get(stop_food, {}).get(business_id)
                 show_review_highlights(
-                    cached_review_highlights(review_file, row["business_id"], stop_food),
+                    summary or cached_review_highlights(review_file, business_id, stop_food),
                     stop_food,
                 )
 
@@ -1011,11 +1020,14 @@ st.html(APP_DIR / "assets" / "theme.css")
 restaurant_upload = st.session_state.get("restaurant_upload")
 review_upload = st.session_state.get("review_upload")
 sentiment_upload = st.session_state.get("sentiment_upload")
-restaurants, restaurant_error = load_session_csv(
+restaurants, restaurant_error = load_session_dataset(
     restaurant_upload, load_restaurants, "parsed_restaurants"
 )
-food_sentiment, sentiment_error = load_session_csv(
+food_sentiment, sentiment_error = load_session_dataset(
     sentiment_upload, load_food_sentiment, "parsed_food_sentiment"
+)
+compact_highlights, highlights_error = load_session_dataset(
+    st.session_state.get("highlights_upload"), load_compact_review_highlights, "parsed_highlights"
 )
 ready = restaurants is not None and food_sentiment is not None
 active_step = st.session_state.get("active_step", 0) if ready else 0
@@ -1129,11 +1141,11 @@ with content, st.container(key="instructions-panel"):
             )
         with upload_column_b:
             st.file_uploader(
-                "Philadelphia review JSONL (optional; needed only for training/validation)",
+                "Philadelphia review JSONL (optional)",
                 type=["jsonl"],
                 max_upload_size=650,
                 key="review_upload",
-                help="Expected file: philadelphia_reviews.jsonl (approximately 535 MB).",
+                help="Full review data for on-demand highlights and review validation.",
             )
         with upload_column_c:
             st.file_uploader(
@@ -1143,6 +1155,15 @@ with content, st.container(key="instructions-panel"):
                 key="sentiment_upload",
                 help="Expected file: food_sentiment.csv, created by build_food_sentiment.py.",
             )
+        st.file_uploader(
+            "Compact review highlights JSON (optional)",
+            type=["json"],
+            max_upload_size=5,
+            key="highlights_upload",
+            help="Upload review_highlights.json to show summaries for covered stops.",
+        )
+        if highlights_error:
+            st.warning(highlights_error)
     if restaurant_error or sentiment_error:
         for error in (restaurant_error, sentiment_error):
             if error:
@@ -1617,6 +1638,7 @@ if active_step == STOP_DETAILS_STEP:
                     else None
                 ),
                 review_upload,
+                compact_highlights or {},
             )
             if route_rows or skipped:
                 planned_window = (

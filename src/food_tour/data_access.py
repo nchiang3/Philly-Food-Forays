@@ -8,6 +8,8 @@ import json
 from collections import Counter
 from typing import Any, BinaryIO
 
+from .food_matching import FOOD_ALIASES
+
 
 RESTAURANT_REQUIRED_FIELDS = {
     "business_id",
@@ -86,6 +88,46 @@ def load_food_sentiment(binary_file: BinaryIO) -> list[dict[str, str]]:
     if not rows:
         raise DatasetValidationError("Food sentiment CSV contains no data rows.")
     return rows
+
+
+def load_review_highlights(binary_file: BinaryIO) -> dict[str, dict[str, dict[str, Any]]]:
+    """Load compact, quote-free summaries indexed by food and business ID."""
+    binary_file.seek(0)
+    try:
+        highlights = json.load(binary_file)
+    except json.JSONDecodeError as error:
+        raise DatasetValidationError("Review highlights file is not valid JSON.") from error
+
+    if not isinstance(highlights, dict) or not highlights:
+        raise DatasetValidationError("Review highlights must contain at least one food.")
+    for food, businesses in highlights.items():
+        if food not in FOOD_ALIASES or not isinstance(businesses, dict) or not businesses:
+            raise DatasetValidationError("Review highlights must map supported foods to restaurants.")
+        for business_id, summary in businesses.items():
+            if not business_id.strip() or not isinstance(summary, dict):
+                raise DatasetValidationError("Invalid restaurant in review highlights.")
+            count = summary.get("review_count")
+            share = summary.get("positive_share")
+            themes = summary.get("themes")
+            if (
+                type(count) is not int
+                or count < 1
+                or type(share) not in (int, float)
+                or not 0 <= share <= 1
+                or not isinstance(themes, list)
+                or not all(
+                    isinstance(theme, list)
+                    and len(theme) == 2
+                    and isinstance(theme[0], str)
+                    and theme[0].isalnum()
+                    and type(theme[1]) is int
+                    and 1 <= theme[1] <= count
+                    for theme in themes
+                )
+            ):
+                raise DatasetValidationError(f"Invalid review highlights summary for {business_id}.")
+            businesses[business_id] = {"review_count": count, "positive_share": share, "themes": themes}
+    return highlights
 
 
 def summarize_reviews(binary_file: BinaryIO) -> dict[str, Any]:
