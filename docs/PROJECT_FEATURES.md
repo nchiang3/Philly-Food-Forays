@@ -271,8 +271,8 @@ The stops scheduled are the tour picked by the "Close to each other"
 filter, or otherwise the top restaurants, with a "Stops in tour" slider
 (up to 15, default 5).
 
-The plan never sends anyone to a closed door, and avoids zigzagging across
-town. It schedules a few candidate orders and keeps the best one:
+The plan uses the weekly hours recorded in Yelp and tries to avoid zigzagging
+across town. It schedules a few candidate orders and keeps the best one:
 
 - **Soonest available:** starting at the window's start time, repeatedly pick
   the stop that can be visited soonest. Restaurants open at the start come
@@ -293,9 +293,10 @@ straight-line distance times 1.3 for city streets, at 20 minutes a mile. It
 can never fit fewer stops than the soonest-available order alone (the
 original rule).
 
-- Every stop must be reached before it closes and before the window ends. Each
-  stop takes the "Minutes at each stop" you choose (10 to 120, default 30),
-  and then the walk to the next stop is added.
+- The full stay must finish by closing and by the end of the tour window.
+  Finishing exactly at either deadline is allowed. Each stop takes the
+  "Minutes at each stop" you choose (10 to 120, default 30). The walk to the
+  next stop is added after that stay.
 - Once the order is chosen, the app fetches the street walking route for it
   and re-times the visits with the routed walking minutes. If the real walks
   push a stop past closing or past the window, it is dropped and the shorter
@@ -303,7 +304,7 @@ original rule).
   landmark to the first stop. These times drive the itinerary, the stop notes,
   and every export (calendar, PDF, Word, email). When routing is unavailable,
   the straight-line estimate is used.
-- Stops that cannot be reached in the window are listed last as "Doesn't fit
+- Stops whose full stay cannot fit are listed last as "Doesn't fit
   window", with a warning suggesting fewer minutes per stop, fewer stops, or a
   later end time.
 
@@ -431,18 +432,19 @@ map". `src/food_tour/stop_details.py` builds the content:
   tour in food reviews or positivity, and chain and distance notes.
 - **Timing notes.** With a visit window, the app replays the visit plan to
   get each stop's arrival and closing time, then calls out:
-  - Warnings when a stop isn't open during its planned tour time: it closes
-    before the tour can reach it, the other stops fill the window first, or
-    it closes sooner than the planned minutes per stop. A warning also flags
-    businesses Yelp marks as closed for good.
+  - Warnings when the full stay cannot fit business hours or the tour window.
+    A warning also flags businesses Yelp marks as closed for good.
   - Info notes when a stop is closed when the tour starts (with its real
-    opening time, explaining why it comes later in the route), when the tour
-    waits for it to open, or when the stay runs past the end of the window.
+    opening time, explaining why it comes later in the route) or when the tour
+    waits for it to open.
   - Without a visit window, the days the stop is closed, or that Yelp has no
     hours for it.
   The step also repeats the "doesn't fit the window" and fewer-stops warnings.
-- **What reviewers say.** When the optional review JSONL is uploaded, a
-  "Summarize reviews for these stops" button streams the file once (other
+- **What reviewers say.** An optional compact JSON supplies review counts,
+  the share of 4–5-star reviews, and common words for covered restaurants and
+  dishes. See the [compact review highlights spec](COMPACT_REVIEW_HIGHLIGHTS_DESIGN.md)
+  for generation and validation. With a full review JSONL upload, the
+  "Summarize reviews for uncovered stops" button streams the file once (other
   businesses' lines are skipped with a quick text check) and keeps only the
   sentences that mention the selected food, up to the 1,500 most recent per
   stop. `src/food_tour/review_highlights.py` then shows the words reviewers
@@ -526,7 +528,8 @@ from the ranking module, and HTML escaping.
 
 ## Planned next features
 
-- Geographic clustering of suitable restaurants
+- Total walking budget and a breakdown of the expected finish time
+- Feasible replacement suggestions for stops that do not fit
 - Calendar-date filtering for holidays and special closures
 - More restroom data for South Philadelphia, such as Free Library branches and
   other public buildings with restrooms

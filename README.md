@@ -4,11 +4,10 @@ Philadelphia Food Tour Optimizer
 
 ## Project Overview
 
-The Food Tour Optimizer is a proposed Streamlit application designed to help tourists discover highly rated restaurants specializing in a particular type of food within a walkable area.
-
-When visiting a city known for a specific dish, tourists may struggle to identify the best restaurants and determine which areas of the city offer the most convenient options.
-
-Our goal is to use machine learning to identify restaurants with positive customer feedback and recommend geographic areas where tourists can explore multiple restaurants without traveling long distances.
+Philly Food Forays is a Streamlit app for planning Philadelphia food tours.
+Pick one or more signature dishes, compare restaurants using dish-specific Yelp
+review signals, and build an editable walking itinerary around distance and
+opening hours.
 
 ## Repository guide
 
@@ -18,10 +17,12 @@ Our goal is to use machine learning to identify restaurants with positive custom
 | `scripts/preprocess_yelp.py` | Streams the raw Yelp JSON files and creates Philadelphia-only business and review datasets. |
 | `scripts/train_sentiment.py` | Trains and evaluates the TF-IDF and logistic-regression sentiment model. |
 | `scripts/build_food_sentiment.py` | Finds signature-food mentions, predicts sentence-level sentiment, and creates restaurant-food summaries. |
-| `src/food_tour/data_access.py` | Validates uploaded restaurant, review, and food-sentiment files. |
+| `scripts/build_review_highlights.py` | Generates optional compact review highlights from the local review file. |
+| `src/food_tour/data_access.py` | Validates restaurant, review, food sentiment, and compact highlights uploads. |
 | `src/food_tour/food_matching.py` | Normalizes review text and matches the seven supported foods, aliases, and misspellings. |
 | `src/food_tour/multi_food.py` | Builds tours that mix several foods: ranks each food on its own, takes turns between them, and labels each stop's food. |
-| `src/food_tour/ranking.py` | Scores restaurants using sentiment and food-specific and overall review volume. |
+| `src/food_tour/ranking.py` | Scores restaurants using food sentiment, dish-specific review volume, and food specialty. |
+| `src/food_tour/schedule.py` | Checks whether visits fit business hours and the tour window, accounting for walking and time at each stop. |
 | `src/food_tour/route.py` | Orders tour stops into a short walking route, measures each leg, and builds the map data and Google Maps links. |
 | `src/food_tour/walking.py` | Fetches street walking routes, distances, and times from the free FOSSGIS OSRM server, with a straight-line fallback. |
 | `src/food_tour/stop_details.py` | Builds each tour stop's full address, weekly hours, "why this stop" reasons, and opening-hours notes for the Stop details step. |
@@ -36,57 +37,35 @@ Our goal is to use machine learning to identify restaurants with positive custom
 | `models/` | Locally trained model artifacts; ignored by Git. |
 | `reports/` | Local model-evaluation reports; ignored by Git. |
 
-For a concise technical overview, see [Project Features and ML Summary](docs/PROJECT_FEATURES.md).
-Contributors should follow the [Team Git Workflow](docs/TEAM_GIT_WORKFLOW.md).
+See the [Developer Design Spec](DEVELOPER_DESIGN_SPEC.md) for architecture and
+flow diagrams, the [Project Features and ML Summary](docs/PROJECT_FEATURES.md)
+for feature details, and the [Team Git Workflow](docs/TEAM_GIT_WORKFLOW.md)
+for contributor instructions.
 
 ## Dataset
 
-We plan to use the **Philadelphia restaurant data from the Yelp Open Dataset**.
-
-In our initial review of the dataset, we identified several useful attributes:
-
-- **Latitude and longitude:** Restaurant locations for geographic clustering
-- **Review text:** Customer feedback for sentiment classification
-- **Stars:** Customer ratings for evaluating restaurant quality
-- **Categories:** Restaurant classifications for identifying relevant food types
-
-We will use these attributes to filter restaurants by food category, analyze customer sentiment, and identify geographic clusters of restaurants.
+The app uses Philadelphia businesses and reviews from the **Yelp Open Dataset**.
+Coordinates support nearby-stop selection and routing. Review text and stars
+provide signals for dish matching and sentiment. Business categories identify
+food venues, and recorded weekly hours support scheduling.
 
 ## Machine Learning Approach
 
-### 1. Sentiment Classification
+TF-IDF and logistic regression predict positive, neutral, or negative
+sentiment. The offline pipeline applies the saved model to review excerpts
+that mention a dish. The app scores restaurants using those predictions,
+the number of matching reviews, and the share of reviews about the dish.
 
-We plan to use Natural Language Processing (NLP) to classify customer reviews based on their sentiment.
+## Application features
 
-Reviews will be categorized as:
-- Positive
-- Neutral
-- Negative
-
-We will explore classification methods such as TF-IDF with Logistic Regression to analyze review text.
-
-The resulting sentiment labels will help us evaluate customer satisfaction and identify restaurants with favorable feedback.
-
-### 2. K-Means Clustering
-
-We plan to use K-means clustering to group restaurants based on their geographic locations.
-
-Using latitude and longitude, the model will identify clusters of restaurants within Philadelphia.
-
-We can then evaluate these clusters based on restaurant ratings, review sentiment, and the number of relevant restaurants in each area.
-
-The goal is to recommend **the best areas of the city for users to begin their food tour**, balancing restaurant quality with geographic convenience.
-
-## Proposed Application Features
-
-The Streamlit application will allow users to:
-
-1. Select a food category or type of cuisine.
-2. View restaurants matching their selection.
-3. Filter restaurants by a planned visit day and time using stored Yelp hours.
-4. Explore geographic clusters of restaurants.
-5. See recommended areas based on restaurant ratings and customer sentiment.
-6. View restaurant locations on an interactive map.
+- Plan a single- or multi-food tour, with filters for review count, chain
+  locations, distance, and a visit window.
+- Add, remove, or reorder stops. View the walking route and approximate leg
+  times on a map.
+- Schedule a stop only when its full planned stay fits by both closing and
+  the end of the tour. Hours come from the Yelp snapshot.
+- Read stop details and optional compact review highlights, then export the
+  itinerary as PDF, Word, or a calendar file, or open an email draft.
 
 ## Technology Stack
 
@@ -95,47 +74,12 @@ The Streamlit application will allow users to:
 | Programming language | Python |
 | Web application | Streamlit |
 | Dataset | Yelp Open Dataset |
-| Data processing | pandas, NumPy |
+| Data processing | Python streaming CSV and JSON tools |
 | Sentiment classification | scikit-learn / NLP |
-| Geographic clustering | K-means (scikit-learn) |
+| Stop selection and routing | Haversine distance, route-order heuristics, and OSRM street walking times |
 | Mapping | pydeck with a free CARTO/OpenStreetMap basemap, plus Google Maps walking-direction links |
 | Version control | GitHub |
 | Deployment | Streamlit Community Cloud |
-
-## Proposed Project Workflow
-
-**Step 1: Data Preparation**
-- Load and filter the Yelp dataset for Philadelphia.
-- Identify restaurants by category.
-- Merge restaurant information with customer reviews.
-- Clean and prepare review text for analysis.
-
-**Step 2: Sentiment Classification**
-- Develop a model to classify customer reviews.
-- Apply sentiment labels to restaurant reviews.
-- Summarize sentiment results by restaurant.
-
-**Step 3: Geographic Clustering**
-- Apply K-means clustering to restaurant coordinates.
-- Identify geographic concentrations of restaurants.
-- Compare clusters based on restaurant ratings and sentiment.
-
-**Step 4: Streamlit Application**
-- Build an interface for selecting food categories.
-- Display restaurant recommendations and cluster results.
-- Visualize restaurant locations and recommended food-tour areas on a map.
-
-**Step 5: Deployment**
-- Deploy the application using Streamlit Community Cloud.
-- Test the user interface and model outputs.
-
-## Project Scope
-
-For the initial version, we will focus exclusively on Philadelphia using the Yelp Open Dataset.
-
-Our primary objective is to demonstrate how **sentiment classification and K-means clustering** can work together to recommend food-tour areas.
-
-Optimized walking routes, live restaurant data, and price prediction are potential future enhancements, but are not part of the initial project scope.
 
 ## Data preprocessing
 
@@ -238,9 +182,9 @@ mention a food only in passing, from ranking high for every food.
 
 ## Project Status
 
-Data preprocessing, signature-food matching, sentiment modeling, volume-aware
-restaurant ranking, and the initial Streamlit interface are implemented.
-Geographic clustering and map visualization are the next planned phase.
+The planner, walking maps, full-stay scheduling check, and compact review
+highlights are implemented. Planned enhancements include a total walking
+budget, a tour finish-time breakdown, and feasible replacement suggestions.
 
 ## Team
 
