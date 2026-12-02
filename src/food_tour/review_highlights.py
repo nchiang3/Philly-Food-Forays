@@ -231,6 +231,8 @@ def _best_quotes(
     weights: dict[str, float],
     limit: int,
 ) -> list[dict[str, Any]]:
+    if limit <= 0:
+        return []
     candidates = []
     for review in reviews:
         for sentence in _sentences(review["snippet"], food):

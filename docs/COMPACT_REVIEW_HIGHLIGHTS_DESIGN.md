@@ -4,14 +4,13 @@
 
 Show dish-specific review highlights on **Stop details** with a small optional
 upload. Previously, visitors had to upload the full Philadelphia review JSONL,
-roughly 550 MB, and request a scan. The prototype generated from the team's local
-data covers 15 cheesesteak restaurants in a 7.5 KB JSON file. The existing
-on-demand path remains available for stops outside that coverage.
+roughly 550 MB, and request a scan. The default compact file covers up to
+50 ranked restaurants per supported food in one upload. The on-demand
+path remains available for stops outside that coverage.
 
 The required restaurant and food sentiment CSVs still drive the tour. Review
 highlights are display data and have no effect on ranking, routing, or the
-sentiment model. The feature is implemented on `main`. It uses manual upload
-and generates one food per run.
+sentiment model. Visitors upload the compact file manually.
 
 ## Architecture
 
@@ -41,14 +40,16 @@ flowchart LR
 ## Offline generation
 
 1. Load the restaurant and food sentiment CSVs from the same data snapshot as
-   the review JSONL. Rank restaurants using the existing ranker for the selected
-   food, with at least one food mention and the Yelp open-business filter.
-2. Take the first `--limit` ranked rows and stream the review file once for those
-   business IDs. Use sentences that mention the selected food. If a business has
-   more than 1,500 matching reviews, summarize the most recent 1,500.
+   the review JSONL. Rank restaurants separately for each requested food, with
+   at least one food mention and the Yelp open-business filter.
+2. Take the first `--limit` ranked rows per food and stream the review file
+   once for all selected business IDs. Use sentences that mention the
+   corresponding food. If a business has more than 1,500 matching reviews for
+   that food, summarize the most recent 1,500.
 3. For each business with matching reviews, write the review count, 4–5-star
    share, and common words. Raw snippets and direct quotes stay out of the
-   compact file. If no business has matches, the command exits with an error.
+   compact file. Foods with no summaries are reported and omitted. If no
+   business has matches for any requested food, the command exits with an error.
 
 From the repository root, using the project's Python environment:
 
@@ -57,17 +58,17 @@ python -m scripts.build_review_highlights
 python -m scripts.build_review_highlights --food "Tomato Pie" --output data/processed/tomato_pie_highlights.json
 ```
 
-The first command defaults to **Philly Cheesesteak**, 15 candidates, and
-`data/processed/review_highlights.json`. The second writes to a separate path
-to preserve the cheesesteak file. Run the module with `--help` for input path
-overrides and supported foods. Use the ignored `data/processed/` directory for
-generated files.
+The first command defaults to all seven foods, 50 candidates per food, and
+`data/processed/review_highlights.json`. The second writes only Tomato Pie
+to a separate path so it preserves the combined file. Run the module with
+`--help` for input path overrides and supported foods. Use the ignored
+`data/processed/` directory for generated files.
 
 ## JSON contract
 
-The lookup key is **food → Yelp business ID**. The generator emits one food per
-file. The loader accepts multiple supported foods in a single file. The example
-below uses a synthetic ID and counts. Production IDs come from the input CSVs.
+The lookup key is **food → Yelp business ID**. A file can contain one or more
+supported foods. The example below uses a synthetic ID and counts. Production
+IDs come from the input CSVs.
 
 ```json
 {
@@ -120,7 +121,7 @@ flowchart TD
 
 | Scenario | Expected result |
 | --- | --- |
-| Upload both required CSVs and the generated JSON, then open the default cheesesteak tour | Covered stops show **What reviewers say** with the full review uploader empty. |
+| Upload both required CSVs and the combined JSON, then plan a tour for each food | Covered stops show **What reviewers say** with the full review uploader empty. |
 | Choose an uncovered stop or remove the compact file | The stop card remains usable and the app offers upload guidance when no full review file is present. |
 | Upload malformed JSON | Instructions shows a warning and the rest of the app remains available. |
 | Supply the full review JSONL and request summaries for uncovered stops | Existing on-demand summaries render for those stops. Covered stops keep their compact summaries. |
@@ -137,7 +138,7 @@ python -m unittest discover -s tests -v
 git diff --check
 ```
 
-The prototype's coverage follows the selected food and top-ranked candidate
-limit. Different filters or edits may bring uncovered restaurants into the
-tour. If the team later wants built-in summaries for all foods, decide how to
-generate, refresh, and distribute the files before making them hosted app data.
+Coverage follows the top-ranked candidate limit for each food. Different
+filters or edits may bring uncovered restaurants into the tour. If the team
+later wants summaries preloaded in the hosted app, decide how to refresh
+and distribute the files.

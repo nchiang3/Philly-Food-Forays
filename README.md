@@ -129,11 +129,12 @@ repository root:
 python -m scripts.build_review_highlights
 ```
 
-By default this writes aggregate highlights for the top 15 cheesesteak
-restaurants to `data/processed/review_highlights.json`. Use `--help` for
-other foods and options. Upload the JSON under Instructions. For stops the
-compact file does not cover, the optional review JSONL can still generate
-highlights on demand.
+By default this writes a single `data/processed/review_highlights.json` for
+the top 50 ranked restaurants per supported food. Use `--food` for a
+single-food file or `--limit` to adjust the number of candidates per food.
+Upload the JSON under Instructions. If you already uploaded an older file,
+remove it and upload the newly generated file. For stops outside the compact
+file's coverage, use the optional review JSONL for highlights on demand.
 
 Uploaded files remain temporary session inputs;
 they are not stored in Git or bundled with the application. The project-level
