@@ -497,7 +497,17 @@ def limitations_html() -> str:
     <li>Score weights are fixed by judgement; a sensitivity check or a short user study would
       show how much the rankings depend on them.</li>
     <li>Hours are by weekday only, so holidays and special closures are not checked; a
-      calendar-date filter is a possible next step.</li>
+      calendar-date filter is a possible next step. Hours can also change, so the app
+      asks people to check Google Maps before they go.</li>
+    <li>The app can't confirm accessibility (step-free entrances, accessible restrooms)
+      or how a business handles food allergies, and we recognize this is a limitation.
+      The app points people to outside reviews, calling the business, and the
+      <a href="https://www.phila.gov/departments/office-for-people-with-disabilities/"
+      target="_blank" rel="noopener">Philadelphia Office for People with Disabilities</a>.
+      Adding accessibility data, such as OpenStreetMap's wheelchair tags, is a possible
+      next step.</li>
+    <li>Public restroom listings come from community maps and may be out of date, closed
+      to the public, or not accessible.</li>
   </ul>
 </section>
 """

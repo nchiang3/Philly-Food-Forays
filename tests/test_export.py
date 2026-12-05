@@ -122,8 +122,9 @@ class TextAndEmailTests(unittest.TestCase):
         self.assertIn("Geno's, Steaks; & Fries", query["body"][0])
 
     def test_mailto_shortens_long_plans(self) -> None:
-        url = mailto_url(make_plan(), max_length=700)
-        self.assertLessEqual(len(url), 700)
+        url = mailto_url(make_plan(), max_length=1000)
+        self.assertLessEqual(len(url), 1000)
+        self.assertIn("phila.gov", unquote(url))
         body = unquote(url.split("body=", 1)[1])
         self.assertIn("1. Pat's", body)
 
@@ -202,3 +203,27 @@ class DocumentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CareNoteTest(unittest.TestCase):
+    def test_exports_carry_the_check_before_you_go_note(self) -> None:
+        from datetime import date, time as clock
+
+        from src.food_tour.care_notes import DISABILITY_OFFICE_URL, tip_html
+        from src.food_tour.export import build_tour_plan, plan_ics, plan_text
+
+        row = {
+            "business_id": "a", "name": "Spot", "address": "1 Main St",
+            "latitude": 39.95, "longitude": -75.16, "leg miles": 0.0,
+            "recommendation score": 80.0, "hours_json": "",
+        }
+        plan = build_tour_plan([row], [], {"a": 1}, 1, "Hoagie", {}, None)
+        text = plan_text(plan)
+        self.assertIn("check Google Maps", text)
+        self.assertIn("food-allergy", text)
+        self.assertIn(DISABILITY_OFFICE_URL, text)
+        self.assertIn(b"food-allergy", plan_ics(plan, date(2026, 12, 7)).replace(b"\r\n ", b""))
+        html = tip_html("Restrooms may be closed.", align="end")
+        self.assertIn("care-tip-end", html)
+        self.assertIn("Restrooms may be closed.", html)
+        self.assertNotIn("<p>", html)

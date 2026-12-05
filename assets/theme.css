@@ -928,3 +928,140 @@
     background: #a62336;
     color: #fff;
 }
+
+/* Check-before-you-go notes: a warning icon that opens like the "?" help tips. */
+.care-tip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    margin-inline-start: 0.4rem;
+    vertical-align: middle;
+    cursor: help;
+    outline: none;
+}
+
+.care-tip-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 50%;
+    background: #fff4d6;
+    border: 1.5px solid #b07a00;
+    color: #7a5200;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.care-tip:focus-visible .care-tip-icon {
+    outline: 2px solid #a62336;
+    outline-offset: 2px;
+}
+
+.care-tip-body {
+    position: absolute;
+    z-index: 1000;
+    top: 100%;
+    left: 50%;
+    width: min(22rem, 80vw);
+    padding: 0.7rem 0.85rem;
+    border-radius: 0.5rem;
+    background: #fff;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+    color: #302021;
+    font-family: "Source Sans", "Source Sans Pro", sans-serif;
+    font-size: 0.85rem;
+    font-weight: 400;
+    line-height: 1.45;
+    text-align: left;
+    white-space: normal;
+    letter-spacing: normal;
+    text-transform: none;
+    transform: translateX(-50%);
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+/* A transparent bridge so the pointer can move onto the popup and its link. */
+.care-tip-body::before {
+    content: "";
+    position: absolute;
+    top: -0.6rem;
+    left: 0;
+    right: 0;
+    height: 0.6rem;
+}
+
+.care-tip:hover .care-tip-body,
+.care-tip:focus-within .care-tip-body {
+    margin-top: 0.4rem;
+    visibility: visible;
+    opacity: 1;
+}
+
+.care-tip-body strong {
+    font-size: 0.9rem;
+    display: block;
+    margin-bottom: 0.3rem;
+    color: #7a5200;
+}
+
+.care-tip-line {
+    display: block;
+    margin: 0 0 0.4rem;
+    font-size: 0.85rem;
+}
+
+.care-tip-line:last-child {
+    margin-bottom: 0;
+}
+
+.care-tip-body a {
+    color: #851d2e;
+    text-decoration: underline;
+}
+
+.care-tip-end .care-tip-body {
+    left: auto;
+    right: 0;
+    transform: none;
+}
+
+.care-tip-start .care-tip-body {
+    left: 0;
+    transform: none;
+}
+
+.care-tip-up .care-tip-body {
+    top: auto;
+    bottom: 100%;
+}
+
+.care-tip-up:hover .care-tip-body,
+.care-tip-up:focus-within .care-tip-body {
+    margin-top: 0;
+    margin-bottom: 0.4rem;
+}
+
+.care-tip-up .care-tip-body::before {
+    top: auto;
+    bottom: -0.6rem;
+}
+
+/* Lift the element holding an open note above later page elements (metrics, map). */
+[data-testid="stElementContainer"]:has(.care-tip:hover),
+[data-testid="stElementContainer"]:has(.care-tip:focus-within),
+[data-testid="stColumn"]:has(.care-tip:hover),
+[data-testid="stColumn"]:has(.care-tip:focus-within) {
+    position: relative;
+    z-index: 1000;
+}
+
+/* Captions are faded; keep an open note fully opaque. */
+[data-testid="stCaptionContainer"]:has(.care-tip:hover),
+[data-testid="stCaptionContainer"]:has(.care-tip:focus-within) {
+    opacity: 1;
+}

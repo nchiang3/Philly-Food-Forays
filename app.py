@@ -72,6 +72,7 @@ from food_tour.chains import (  # noqa: E402
     row_chain_key,
     select_close_together_one_per_chain,
 )
+from food_tour import care_notes  # noqa: E402
 from food_tour.custom_stops import (  # noqa: E402
     CUSTOM_ID_PREFIX,
     OSM_SOURCE,
@@ -1031,6 +1032,14 @@ def show_tour_map(
     return None
 
 
+def heading_with_tip(text: str, level: int = 3, target=None, **tip) -> None:
+    """A heading followed by the check-before-you-go warning icon."""
+    (target or st).markdown(
+        f"{'#' * level} {escape(text)} {care_notes.tip_html(**tip)}",
+        unsafe_allow_html=True,
+    )
+
+
 def show_restroom_details(restroom: dict) -> None:
     with st.container(border=True, key="restroom-details"):
         st.text(restroom["title"])
@@ -1050,6 +1059,7 @@ def show_restroom_details(restroom: dict) -> None:
             "travelmode": "walking",
         })
         st.link_button("Walking directions", f"https://www.google.com/maps/dir/?{query}")
+        st.caption(care_notes.RESTROOM_NOTE)
         source_label = restroom.get("source_label", "Check hours and entrance details")
         st.markdown(f"[{source_label}]({restroom['source']})")
 
@@ -1185,7 +1195,13 @@ def show_stop_details(
                     f"**{day}: {hours}**" if day == weekday else f"{day}: {hours}"
                     for day, hours in row_weekly_hours(row)
                 ]
-                st.markdown("**Hours**  \n" + "  \n".join(hours_lines))
+                st.markdown(
+                    "**Hours**"
+                    + care_notes.tip_html(label="Check hours and access", align="start")
+                    + "  \n"
+                    + "  \n".join(hours_lines),
+                    unsafe_allow_html=True,
+                )
             with why_column:
                 for note in timing_notes(
                     row,
@@ -1236,7 +1252,7 @@ def show_plan_exports(
     picks a date here.
     """
     planned_window = plan_inputs["planned_window"]
-    st.subheader("Take your plan with you")
+    heading_with_tip("Take your plan with you", align="start")
     st.caption(
         "Save the plan as a PDF or Word file, add each stop to your calendar, "
         "or email it to yourself. Everything is made right here in the app: "
@@ -1698,7 +1714,7 @@ with content, st.container(key="planning-panel"):
                 st.warning(message)
 
 if active_step == 2:
-    content.header("2. Preview the map")
+    heading_with_tip("2. Preview the map", level=2, target=content, align="start")
 distance_panel = content if active_step == 2 else planner_distance_panel
 
 with distance_panel, st.container(border=True, key="distance-filters"):
@@ -1821,7 +1837,7 @@ if active_step == 1:
                 "One of your stops has a set time. Turn on \"Filter by planned visit "
                 "date and time\" so the tour is planned around it."
             )
-        st.subheader("Restaurant preview")
+        heading_with_tip("Restaurant preview", align="start")
         st.caption(
             model_explained.score_explainer(
                 selected_foods,
@@ -2036,11 +2052,19 @@ if active_step == 2:
                 st.caption(
                     caption
                     + "Community-mapped listings © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)."
+                    + care_notes.tip_html(
+                        care_notes.RESTROOM_NOTE, "About restrooms and access", align="start up"
+                    ),
+                    unsafe_allow_html=True,
                 )
             elif show_restrooms:
                 st.caption(
                     f"No listed public restrooms within {RESTROOM_RADIUS_MILES:g} mi of this "
                     f"route or {NEAREST_RESTROOM_MAX_MILES:g} mi of any stop."
+                    + care_notes.tip_html(
+                        care_notes.RESTROOM_NOTE, "About restrooms and access", align="start up"
+                    ),
+                    unsafe_allow_html=True,
                 )
             map_panel, stops_panel = st.columns([3, 1], gap="medium")
             with map_panel:
@@ -2050,7 +2074,7 @@ if active_step == 2:
             with stops_panel:
                 if selected_restroom:
                     show_restroom_details(selected_restroom)
-                st.subheader("Stops")
+                heading_with_tip("Stops", align="end")
                 if multi_food_tour:
                     st.html(
                         food_legend_html(selected_foods, route_rows)
@@ -2099,7 +2123,7 @@ if active_step == 2:
 
 if active_step == STOP_DETAILS_STEP:
     with content:
-        st.header("3. Stop details")
+        heading_with_tip("3. Stop details", level=2, align="start")
         show_weather_panel(tour_forecast, visit_start_time, visit_end_time)
         if not tour_stops:
             st.info(
