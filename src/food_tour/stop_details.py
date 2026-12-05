@@ -210,9 +210,9 @@ def timing_notes(
             notes.append(
                 TimingNote(
                     INFO,
-                    "No visit day and time is set, so this tour isn't checked "
+                    "No visit date and time is set, so this tour isn't checked "
                     "against opening hours. Turn on \"Filter by planned visit "
-                    "day and time\" to plan around them.",
+                    "date and time\" to plan around them.",
                 )
             )
         return notes

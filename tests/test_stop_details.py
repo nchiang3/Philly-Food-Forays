@@ -181,7 +181,7 @@ class TimingNotesTests(unittest.TestCase):
         )
         self.assertIn("Closed on Tuesday, Wednesday", notes[0].text)
         self.assertIn("and Sunday", notes[0].text)
-        self.assertIn("No visit day and time", notes[-1].text)
+        self.assertIn("No visit date and time", notes[-1].text)
 
     def test_without_visit_window_or_hours(self) -> None:
         notes = timing_notes(
