@@ -20,6 +20,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from .custom_stops import day_hours, is_custom
 from .hours import WEEKDAYS, format_clock
+from .weather import DayWeather, advice, stop_weather, summary as weather_summary, window_summary
 from .multi_food import FOOD_COLUMN, foods_label, stop_foods
 from .route import CUMULATIVE_COLUMN, LEG_COLUMN, WALK_MINUTES_COLUMN
 from .schedule import DEFAULT_MINUTES_PER_STOP, leg_walk_minutes
@@ -103,6 +104,7 @@ def build_tour_plan(
     start_time: time = time(12, 0),
     minutes_per_stop: int = DEFAULT_MINUTES_PER_STOP,
     visit_date: date | None = None,
+    weather: DayWeather | None = None,
 ) -> TourPlan:
     """Gather the plan shown on the Stop details step into one object.
 
@@ -138,6 +140,7 @@ def build_tour_plan(
                 row, position, visit, start_minute, stay, weekday, window_start,
                 window_end, restaurants_by_id, rank_by_id, total_matches, food,
                 tour, distance_start_label, multi_food,
+                weather_note=stop_weather(weather, start_minute, emoji=False),
             )
         )
     for row in skipped:
@@ -154,6 +157,13 @@ def build_tour_plan(
         summary.append(f"Foods on this tour: {foods_label(tour_foods)}.")
     if visit_date is not None:
         summary.append(f"Tour date: {visit_date:%A, %B} {visit_date.day}, {visit_date.year}.")
+    if weather is not None:
+        summary.append(f"Weather: {weather_summary(weather, emoji=False)}.")
+        if window_start is not None:
+            during = window_summary(weather, window_start, window_end)
+            if during:
+                summary.append(during + ".")
+        summary.extend(advice(weather))
     mapped = [stop for stop in stops if stop.number is not None]
     if planned_window is not None:
         summary.append(
@@ -163,7 +173,7 @@ def build_tour_plan(
         )
     else:
         summary.append(
-            "No visit day or time was set, so times below are suggestions: "
+            "No visit date or time was set, so times below are suggestions: "
             f"{stay} minutes at each stop plus the walk to the next."
         )
     if route_rows:
@@ -214,7 +224,7 @@ def _walk_estimate(row: dict[str, Any]) -> int:
 def _plan_stop(
     row, position, visit, start_minute, stay, weekday, window_start, window_end,
     restaurants_by_id, rank_by_id, total_matches, food, tour, start_label,
-    multi_food=False,
+    multi_food=False, weather_note: str | None = None,
 ) -> PlanStop:
     restaurant = restaurants_by_id.get(row.get("business_id"), {})
     address = full_address(row, restaurant)
@@ -241,7 +251,7 @@ def _plan_stop(
         walk_minutes=int(walk_minutes) if walk_minutes is not None else None,
         day_hours=day_hours(row, weekday, HOURS_KEY) if weekday else None,
         week_hours=row_weekly_hours(row, HOURS_KEY),
-        notes=[note.text for note in notes],
+        notes=[note.text for note in notes] + ([f"Forecast {weather_note[0].lower()}{weather_note[1:]}."] if weather_note else []),
         reasons=why_picked(
             row,
             rank_by_id.get(row.get("business_id"), 0),

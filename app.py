@@ -154,6 +154,7 @@ from food_tour.tour_edits import (  # noqa: E402
     apply_order,
 )
 from food_tour import model_explained  # noqa: E402
+from food_tour import weather as tour_weather  # noqa: E402
 from food_tour.walking import (  # noqa: E402
     RoutingOutage,
     WalkingRoute,
@@ -676,6 +677,52 @@ def show_custom_stop_adder(foods: list[str]) -> None:
         st.rerun()
 
 
+class WeatherUnavailable(Exception):
+    """Raised so a failed weather request is not cached."""
+
+
+@st.cache_data(ttl=3 * 60 * 60, show_spinner="Checking the weather...")
+def _cached_weather(day: date, today: date) -> tour_weather.DayWeather:
+    result = tour_weather.fetch_weather(day, today)
+    if result is None:
+        raise WeatherUnavailable
+    return result
+
+
+def tour_date_weather(day: date) -> tour_weather.DayWeather | None:
+    """Forecast or typical weather for ``day``, cached; None if unavailable."""
+    try:
+        return _cached_weather(day, date.today())
+    except WeatherUnavailable:
+        return None
+
+
+def show_weather_card(
+    weather: tour_weather.DayWeather, start: time, end: time
+) -> None:
+    """The tour date's weather, what it means during the visit, and tips."""
+    with st.container(border=True, key="weather-card"):
+        heading = "Forecast" if weather.is_forecast else "Typical weather"
+        st.markdown(
+            f"**{heading} for {weather.day:%A, %B} {weather.day.day}**  \n"
+            + tour_weather.summary(weather)
+        )
+        during = tour_weather.window_summary(weather, start, end)
+        if during:
+            st.markdown(during + ".")
+        for tip in tour_weather.advice(weather):
+            st.markdown(f"- {tip}")
+        note = tour_weather.ATTRIBUTION
+        if not weather.is_forecast:
+            note = (
+                f"Forecasts reach {tour_weather.FORECAST_DAYS} days ahead, so this "
+                f"averages {weather.day:%B} {weather.day.day} (give or take "
+                f"{tour_weather.WINDOW_DAYS} days) over the past {weather.years} "
+                f"years. Check the forecast closer to your trip. " + note
+            )
+        st.caption(note)
+
+
 # Free CARTO basemap built on OpenStreetMap data; no API key needed.
 CARTO_VOYAGER_STYLE = (
     "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json"
@@ -974,6 +1021,7 @@ def show_stop_details(
     distance_start_label: str | None,
     review_file,
     compact_highlights: dict,
+    weather: tour_weather.DayWeather | None = None,
 ) -> None:
     """One card per stop, numbered like the map, then stops left off the map."""
     tour = route_rows + skipped
@@ -1047,6 +1095,11 @@ def show_stop_details(
                     restaurant=restaurant,
                 ):
                     (st.warning if note.level == WARNING else st.info)(note.text)
+                forecast = tour_weather.stop_weather(
+                    weather, visit.arrival if visit is not None else None
+                )
+                if forecast:
+                    st.caption(forecast)
                 st.markdown("**Why this stop**")
                 reasons = why_picked(
                     row,
@@ -1066,10 +1119,17 @@ def show_stop_details(
                 )
 
 
-def show_plan_exports(plan_inputs: dict) -> None:
-    """Downloads (PDF, Word, calendar) and a mailto link for the tour plan."""
+def show_plan_exports(
+    plan_inputs: dict,
+    tour_date: date | None = None,
+    weather: tour_weather.DayWeather | None = None,
+) -> None:
+    """Downloads (PDF, Word, calendar) and a mailto link for the tour plan.
+
+    ``tour_date`` is the date set on the planner; without one the person
+    picks a date here.
+    """
     planned_window = plan_inputs["planned_window"]
-    weekday = planned_window[0] if planned_window else None
     st.subheader("Take your plan with you")
     st.caption(
         "Save the plan as a PDF or Word file, add each stop to your calendar, "
@@ -1077,13 +1137,20 @@ def show_plan_exports(plan_inputs: dict) -> None:
         "no account or sign-in needed."
     )
     date_column, time_column = st.columns(2)
-    visit_date = date_column.date_input(
-        "Tour date",
-        value=plan_export.next_weekday(weekday, date.today()),
-        min_value=date.today(),
-        format="MM/DD/YYYY",
-        key="export_tour_date",
-    )
+    if tour_date is None:
+        visit_date = date_column.date_input(
+            "Tour date",
+            value=date.today(),
+            min_value=date.today(),
+            format="MM/DD/YYYY",
+            key="export_tour_date",
+        )
+    else:
+        visit_date = tour_date
+        st.caption(
+            f"Tour date: {visit_date:%A, %B} {visit_date.day}, {visit_date.year}, "
+            "as set on the planner."
+        )
     start = time(12, 0)
     if planned_window is None:
         start = time_column.selectbox(
@@ -1094,19 +1161,13 @@ def show_plan_exports(plan_inputs: dict) -> None:
             key="export_start_time",
         )
         st.caption(
-            f"No visit day and time is set, so suggested times allow "
+            f"No visit date and time is set, so suggested times allow "
             f"{plan_inputs['minutes_per_stop']} minutes at each stop plus the "
-            "walk to the next. Turn on \"Filter by planned visit day and time\" on the "
+            "walk to the next. Turn on \"Filter by planned visit date and time\" on the "
             "planner to schedule around opening hours."
         )
-    elif visit_date.strftime("%A") != weekday:
-        st.warning(
-            f"Your plan is checked against {weekday} hours, but "
-            f"{visit_date:%B} {visit_date.day} is a {visit_date:%A}. "
-            "Hours may differ that day."
-        )
     plan = plan_export.build_tour_plan(
-        **plan_inputs, start_time=start, visit_date=visit_date
+        **plan_inputs, start_time=start, visit_date=visit_date, weather=weather
     )
     stem = plan_export.file_stem(plan)
 
@@ -1437,8 +1498,22 @@ with content, st.container(key="planning-panel"):
     st.markdown("**Optional filters**")
     visit_panel, planner_distance_panel = st.columns(2)
     with visit_panel, st.container(border=True, key="visit-filters"):
-        filter_by_visit = st.toggle("Filter by planned visit day and time", value=False)
-        visit_day = st.selectbox("Day visiting", WEEKDAYS, disabled=not filter_by_visit)
+        filter_by_visit = st.toggle("Filter by planned visit date and time", value=False)
+        visit_date = st.date_input(
+            "Date visiting",
+            value=date.today(),
+            min_value=date.today(),
+            max_value=date.today().replace(year=date.today().year + 1),
+            format="MM/DD/YYYY",
+            key="visit_date",
+            disabled=not filter_by_visit,
+            help=(
+                "Opening hours are checked for this day of the week. Within "
+                f"{tour_weather.FORECAST_DAYS} days you get a forecast; later "
+                "dates show typical weather from past years."
+            ),
+        )
+        visit_day = visit_date.strftime("%A")
         visit_column_a, visit_column_b = st.columns(2)
         visit_start_time = visit_column_a.selectbox(
             "Start Time",
@@ -1470,6 +1545,12 @@ with content, st.container(key="planning-panel"):
                 "next stop is added from the street walking route."
             ),
         )
+        tour_forecast = tour_date_weather(visit_date) if filter_by_visit else None
+        if tour_forecast is not None:
+            prefix = f"{visit_date:%A, %B} {visit_date.day}: " if tour_forecast.is_forecast else ""
+            st.caption(prefix + tour_weather.summary(tour_forecast))
+        elif filter_by_visit:
+            st.caption("Weather for this date isn't available right now.")
 
 if active_step == 2:
     content.header("2. Preview the map")
@@ -1723,6 +1804,8 @@ if active_step == 2:
         show_restrooms = st.toggle(
             "Show public restrooms", value=True, key="show_public_restrooms"
         )
+        if tour_forecast is not None and tour_stops:
+            show_weather_card(tour_forecast, visit_start_time, visit_end_time)
         if not pool and not tour_stops:
             st.info("No restaurants match your filters. Select Edit filters to adjust your search.")
         elif not tour_stops:
@@ -1871,6 +1954,7 @@ if active_step == STOP_DETAILS_STEP:
                 ),
                 review_upload,
                 compact_highlights or {},
+                tour_forecast,
             )
             if route_rows or skipped:
                 planned_window = (
@@ -1895,7 +1979,11 @@ if active_step == STOP_DETAILS_STEP:
                     directions_urls=google_maps_walking_urls(route_rows, route_start),
                     minutes_per_stop=minutes_per_stop,
                 )
-                show_plan_exports(plan_inputs)
+                show_plan_exports(
+                    plan_inputs,
+                    visit_date if filter_by_visit else None,
+                    tour_forecast,
+                )
 
 if active_step == STATS_STEP:
     with content:
