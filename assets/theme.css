@@ -912,3 +912,19 @@
 .wx-note a {
     color: #851d2e;
 }
+
+/* "Manually add a stop": a larger, easier-to-spot heading. */
+.st-key-manual-stop [data-testid="stExpander"] summary p,
+.st-key-manual-stop [data-testid="stExpander"] summary span[data-testid="stIconMaterial"] {
+    font-size: 1.35rem;
+    font-weight: 700;
+}
+
+.st-key-manual-stop [data-testid="stExpander"] details {
+    border: 2px solid #a62336;
+}
+
+.tour-row-fixed {
+    background: #a62336;
+    color: #fff;
+}

@@ -12,7 +12,7 @@ from .chains import CHAIN_LOCATIONS_COLUMN
 from .custom_stops import SOURCE_COLUMN, hours_unknown, is_custom, week_hours
 from .distance import DISTANCE_COLUMN
 from .hours import WEEKDAYS, _load_hours, format_clock, format_day_hours, open_intervals
-from .schedule import Travel, earliest_visit, route_leg_travel
+from .schedule import Travel, earliest_visit, fixed_time, route_leg_travel, stay_minutes
 from .multi_food import FOOD_COLUMN, OTHER_FOODS_COLUMN
 from .tour_edits import ADDED_COLUMN
 
@@ -103,15 +103,14 @@ def planned_visits(
     visits: list[PlannedVisit | None] = []
     for stop in scheduled:
         ready = round(clock + travel(previous, stop))
-        visit = earliest_visit(
-            stop.get(hours_key), weekday, ready, window_end, minutes_per_stop
-        )
+        stay = stay_minutes(stop, minutes_per_stop)
+        visit = earliest_visit(stop.get(hours_key), weekday, ready, window_end, stay)
         if visit is None:
             visits.append(None)
             continue
         arrival, closing = visit
         visits.append(PlannedVisit(arrival, closing, arrival - ready))
-        clock = arrival + minutes_per_stop
+        clock = arrival + stay
         previous = stop
     return visits
 
@@ -168,6 +167,11 @@ def timing_notes(
     moved later, and waits for an opening. Without a visit window, the notes
     point out missing hours and days the stop is closed.
     """
+    if fixed_time(row) is not None:
+        return _fixed_time_notes(
+            row, visit, scheduled=scheduled, start_time=start_time,
+            end_time=end_time, minutes_per_stop=minutes_per_stop,
+        )
     if hours_unknown(row):
         return _unknown_hours_notes(
             visit, scheduled=scheduled, start_time=start_time,
@@ -321,6 +325,57 @@ def timing_notes(
     return notes
 
 
+def _fixed_time_notes(
+    row: dict[str, Any],
+    visit: PlannedVisit | None,
+    *,
+    scheduled: bool,
+    start_time: time | None,
+    end_time: time | None,
+    minutes_per_stop: int | None,
+) -> list[TimingNote]:
+    """Notes for a stop you need to reach at a set time."""
+    when = format_clock(fixed_time(row))
+    stay = stay_minutes(row, minutes_per_stop or 0)
+    if start_time is None or end_time is None:
+        return [
+            TimingNote(
+                WARNING,
+                f"You need to be here at {when}, but no visit date and time is "
+                "set, so the tour isn't planned around it. Turn on \"Filter by "
+                "planned visit date and time\" to build it in.",
+            )
+        ]
+    if scheduled and visit is not None:
+        if visit.wait > 0:
+            text = (
+                f"You need to be here at {when}, and the plan gets you here on "
+                f"time, with about {visit.wait} minutes to spare. Plan on "
+                f"{stay} minutes here."
+            )
+        else:
+            text = f"You need to be here at {when}, and the plan gets you here on time. Plan on {stay} minutes here."
+        return [TimingNote(INFO, text)]
+    window_start, window_end = _minutes(start_time), _minutes(end_time)
+    appointment = fixed_time(row)
+    if appointment < window_start or appointment + stay > window_end:
+        reason = (
+            f"{when} (for {stay} minutes) is outside your "
+            f"{format_clock(window_start)}–{format_clock(window_end)} tour window"
+        )
+        tip = "Change the start or end time so the window includes it."
+    else:
+        reason = "the other stops and walks can't fit before then"
+        tip = "Remove a stop, spend fewer minutes at each, or move it earlier in the order."
+    return [
+        TimingNote(
+            WARNING,
+            f"You need to be here at {when}, but {reason}, so it's left off the "
+            f"map. {tip}",
+        )
+    ]
+
+
 def _unknown_hours_notes(
     visit: PlannedVisit | None,
     *,
@@ -372,12 +427,20 @@ def why_picked(
     food = row.get(FOOD_COLUMN) or food
     if is_custom(row):
         source = row.get(SOURCE_COLUMN) or "the address you entered"
-        return [
-            f"You added this {food} stop yourself.",
+        own_food = row.get(FOOD_COLUMN)
+        reasons = [f"You added this {own_food} stop yourself." if own_food else "You added this stop yourself."]
+        appointment = fixed_time(row)
+        if appointment is not None:
+            reasons.append(
+                f"You need to be here at {format_clock(appointment)}, so the tour "
+                "is planned around that time."
+            )
+        reasons += [
             "It isn't in the 2022 Yelp data the app ranks, so it has no "
             "recommendation score or review numbers.",
             f"Its location comes from {source}.",
         ]
+        return reasons
     if isinstance(total, Mapping):
         total = int(total.get(food, 0))
     multi_food = len({stop.get(FOOD_COLUMN) for stop in tour}) > 1

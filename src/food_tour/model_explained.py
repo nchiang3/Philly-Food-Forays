@@ -515,7 +515,8 @@ def score_explainer(
     It names the chosen foods and the filters that decide which restaurants
     are scored together, since the volume term and the sentiment prior are
     both measured against that group. ``visit`` is ``(day, start, end)``
-    with the times already formatted for display.
+    with the times already formatted for display, or ``(day, None, None)``
+    when only the day is set.
     """
     if not foods:
         return ""
@@ -531,7 +532,9 @@ def score_explainer(
         rules.append("are marked open on Yelp")
     if visit is not None:
         day, start, end = visit
-        rules.append(f"are open {day} from {start} to {end}")
+        rules.append(
+            f"are open {day} from {start} to {end}" if start else f"are open on {day}"
+        )
     group = rules[0] if len(rules) == 1 else ", ".join(rules[:-1]) + f" and {rules[-1]}"
     text = (
         f"**What the score means:** Each score is out of 100 and compares a "

@@ -8,6 +8,7 @@ straight-line distance with a typical city detour.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import time
 from typing import Any
 
@@ -17,6 +18,10 @@ from .route import LEG_COLUMN, WALK_MINUTES_COLUMN
 
 
 VISIT_ORDER_COLUMN = "visit order"
+# A stop's own stay in minutes, overriding the tour's minutes per stop.
+STAY_COLUMN = "minutes here"
+# Minutes after midnight a stop must be reached at (a reservation, a show).
+FIXED_TIME_COLUMN = "must arrive at"
 ARRIVAL_COLUMN = "arrive around"
 NOT_IN_WINDOW = "Doesn't fit window"
 
@@ -59,6 +64,18 @@ def earliest_visit(
         if arrival < deadline and arrival + minutes_per_stop <= deadline:
             return arrival, open_end
     return None
+
+
+def stay_minutes(stop: Stop, default: int) -> int:
+    """How long the tour stays at ``stop``: its own stay, or the default."""
+    own = stop.get(STAY_COLUMN)
+    return int(own) if own else default
+
+
+def fixed_time(stop: Stop) -> int | None:
+    """Minutes after midnight the stop must be reached at, if it has a set time."""
+    value = stop.get(FIXED_TIME_COLUMN)
+    return int(value) if value is not None else None
 
 
 def _check_window(
@@ -183,15 +200,14 @@ def _in_order(
     for stop in stops:
         walk = travel(previous, stop)
         ready = round(clock + walk)
-        visit = earliest_visit(
-            stop.get(hours_key), weekday, ready, window_end, minutes_per_stop
-        )
+        stay = stay_minutes(stop, minutes_per_stop)
+        visit = earliest_visit(stop.get(hours_key), weekday, ready, window_end, stay)
         if visit is None:
             skipped.append(stop)
             continue
         arrival, _closing = visit
         visits.append((stop, arrival, walk, ready))
-        clock = arrival + minutes_per_stop
+        clock = arrival + stay
         previous = stop
     return visits, skipped
 
@@ -229,7 +245,8 @@ def _soonest_first(
                 continue
             ready = round(clock + travel(previous, stop))
             visit = earliest_visit(
-                stop.get(hours_key), weekday, ready, window_end, minutes_per_stop
+                stop.get(hours_key), weekday, ready, window_end,
+                stay_minutes(stop, minutes_per_stop),
             )
             if visit is None:
                 continue
@@ -247,7 +264,7 @@ def _soonest_first(
         _, stop = remaining.pop(position)
         order.append(stop)
         previous = stop
-        clock = arrival + minutes_per_stop
+        clock = arrival + stay_minutes(stop, minutes_per_stop)
         if nearest:
             here = _stop_point(stop)
     return order + [stop for _, stop in remaining]
@@ -312,17 +329,53 @@ def plan_visit_order(
         if start is None:
             candidates.append(walk[::-1])
 
-        def cost(order: list[Stop]) -> tuple[int, float]:
-            visits, _skipped = _in_order(order, *args)
-            waiting = sum(arrival - ready for _stop, arrival, _walk, ready in visits)
-            walking = sum(walk for _stop, _arrival, walk, _ready in visits)
-            return -len(visits), round(waiting + walking, 6)
-
-        candidates = [order for order in candidates if order]
-        scored = [(cost(order), index) for index, order in enumerate(candidates)]
+    candidates = [order for order in candidates if order] or [[]]
+    if any(fixed_time(stop) is not None for stop in stops):
+        # A greedy order can walk past a set-time stop's time. Try each
+        # set-time stop at every position, so it is kept whenever possible.
+        candidates = _with_fixed_positions(candidates)
+    if len(candidates) > 1:
+        scored = [(_order_cost(order, args), index) for index, order in enumerate(candidates)]
         candidates = [candidates[min(scored)[1]]]
 
     return _rows(*_in_order(candidates[0], *args))
+
+
+def _order_cost(order: list[Stop], args: tuple) -> tuple[int, int, float]:
+    """Set-time stops kept first, then most stops, then least walking and waiting."""
+    visits, _skipped = _in_order(order, *args)
+    fixed_kept = sum(fixed_time(stop) is not None for stop, *_rest in visits)
+    waiting = sum(arrival - ready for _stop, arrival, _walk, ready in visits)
+    walking = sum(walk for _stop, _arrival, walk, _ready in visits)
+    return -fixed_kept, -len(visits), round(waiting + walking, 6)
+
+
+def _with_fixed_positions(candidates: list[list[Stop]]) -> list[list[Stop]]:
+    """Each candidate order, plus copies with each set-time stop moved to
+    every position (in order of their times)."""
+    result = []
+    for order in candidates:
+        fixed = sorted(
+            (stop for stop in order if fixed_time(stop) is not None), key=fixed_time
+        )
+        others = [stop for stop in order if fixed_time(stop) is None]
+        result.append(order)
+        # Slot the set-time stops in time order at every combination of
+        # positions; with one or two such stops this stays small.
+        orders = [others]
+        for stop in fixed:
+            orders = [
+                prefix[:slot] + [stop] + prefix[slot:]
+                for prefix in orders
+                for slot in range(len(prefix) + 1)
+                if all(
+                    fixed_time(earlier) <= fixed_time(stop)
+                    for earlier in prefix[:slot]
+                    if fixed_time(earlier) is not None
+                )
+            ]
+        result.extend(orders)
+    return result
 
 
 def schedule_in_order(
@@ -363,3 +416,104 @@ def unscheduled_message(plan: list[Stop]) -> str | None:
         f"listed last. Try fewer minutes per stop, fewer stops, or a later "
         f"end time."
     )
+
+
+# "I have N hours" planning: start times are tried every half hour across
+# the day, and the ones that fit the most stops are offered.
+EARLIEST_START = 6 * 60
+LATEST_END = 23 * 60 + 59
+START_STEP_MINUTES = 30
+
+
+def clock_time(minute: int) -> time:
+    """Minutes after midnight as a ``time`` (capped at 11:59 PM)."""
+    minute = max(0, min(minute, LATEST_END))
+    return time(minute // 60, minute % 60)
+
+
+@dataclass(frozen=True)
+class WindowOption:
+    """One possible tour window for a time budget, and how much of the tour fits."""
+
+    start: int  # minutes after midnight
+    end: int
+    fits: int  # stops that fit
+    total: int
+
+    @property
+    def start_time(self) -> time:
+        return clock_time(self.start)
+
+    @property
+    def end_time(self) -> time:
+        return clock_time(self.end)
+
+    @property
+    def label(self) -> str:
+        fit = (
+            f"all {self.total} stops fit"
+            if self.fits == self.total
+            else f"{self.fits} of {self.total} stops fit"
+        )
+        return f"{format_clock(self.start)} – {format_clock(self.end)} · {fit}"
+
+
+def suggest_windows(
+    stops: list[Stop],
+    weekday: str,
+    budget_minutes: int,
+    minutes_per_stop: int = DEFAULT_MINUTES_PER_STOP,
+    start: Point | None = None,
+    earliest: int = EARLIEST_START,
+    latest_end: int = LATEST_END,
+    step: int = START_STEP_MINUTES,
+) -> list[WindowOption]:
+    """Every window of ``budget_minutes`` that fits the most stops, earliest first.
+
+    Windows start every ``step`` minutes from ``earliest`` and end by
+    ``latest_end``. Each is planned with :func:`plan_visit_order`. A
+    window that misses a set-time stop (see :data:`FIXED_TIME_COLUMN`) is
+    never offered, so with such a stop only windows around it remain.
+    """
+    if not stops or budget_minutes <= 0:
+        return []
+    fixed = [stop for stop in stops if fixed_time(stop) is not None]
+    options = []
+    first = earliest
+    while first + budget_minutes <= latest_end:
+        last = first + budget_minutes
+        if all(
+            first <= fixed_time(stop) and fixed_time(stop) + stay_minutes(stop, minutes_per_stop) <= last
+            for stop in fixed
+        ):
+            plan = plan_visit_order(
+                stops, weekday, clock_time(first), clock_time(last), minutes_per_stop, start=start
+            )
+            kept = [row for row in plan if row[VISIT_ORDER_COLUMN] is not None]
+            if all(any(row["business_id"] == stop["business_id"] for row in kept) for stop in fixed):
+                options.append(WindowOption(first, last, len(kept), len(stops)))
+        first += step
+    if not options:
+        return []
+    best = max(option.fits for option in options)
+    return [option for option in options if option.fits == best]
+
+
+def window_ranges(options: list[WindowOption], step: int = START_STEP_MINUTES) -> str:
+    """Group start times into ranges: "11:00 AM to 1:30 PM, or 6:00 PM"."""
+    if not options:
+        return ""
+    groups: list[list[int]] = []
+    for option in options:
+        if groups and option.start - groups[-1][-1] == step:
+            groups[-1].append(option.start)
+        else:
+            groups.append([option.start])
+    parts = [
+        format_clock(group[0]) if len(group) == 1
+        else f"{format_clock(group[0])} to {format_clock(group[-1])}"
+        for group in groups
+    ]
+    if len(parts) == 1:
+        return parts[0]
+    return ", ".join(parts[:-1]) + f", or {parts[-1]}"
