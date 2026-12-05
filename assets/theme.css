@@ -371,6 +371,26 @@
     line-height: 1.15;
 }
 
+.mx-tile .mx-exact {
+    margin-top: -0.2rem;
+    color: #851d2e;
+    font-size: 0.95rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+
+.mx-tile:hover .mx-exact,
+.mx-tile:focus-within .mx-exact {
+    opacity: 1;
+}
+
+.mx-tile:focus-visible {
+    outline: 2px solid #a62336;
+    outline-offset: 2px;
+}
+
 .mx-tile span,
 .mx-muted {
     color: #6b5554;

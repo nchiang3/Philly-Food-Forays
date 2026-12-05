@@ -120,16 +120,36 @@ def prior_positive_share(ranked: list[dict[str, Any]]) -> float | None:
     return positive / mentions
 
 
+SNAPSHOT_YEAR = SNAPSHOT_DATE[-4:]
+
+
+def compact_count(value: int) -> str:
+    """Round a count for a headline: 6,159 -> "6.2K", 708,284 -> "708K"."""
+    for size, suffix in ((1_000_000, "M"), (1_000, "K")):
+        if value >= size:
+            scaled = value / size
+            text = f"{scaled:.1f}" if scaled < 10 else f"{scaled:.0f}"
+            return text.removesuffix(".0") + suffix
+    return f"{value:,}"
+
+
 def glance_html(restaurant_count: int, food_rows: int, food_mentions: int) -> str:
+    """Headline tiles: a rounded value, with the exact one on hover or focus."""
     tiles = (
-        (SNAPSHOT_DATE, "Data effective date (newest review)"),
-        (f"{PHILLY_REVIEW_COUNT:,}", "Philadelphia reviews in the snapshot"),
-        (f"{restaurant_count:,}", "Food businesses in your restaurant file"),
-        (f"{food_mentions:,}", f"Food mentions scored, across {food_rows:,} business-food pairs"),
+        (SNAPSHOT_YEAR, SNAPSHOT_DATE, "Data effective date (newest review)"),
+        (compact_count(PHILLY_REVIEW_COUNT), f"{PHILLY_REVIEW_COUNT:,}",
+         "Philadelphia reviews in the snapshot"),
+        (compact_count(restaurant_count), f"{restaurant_count:,}",
+         "Food businesses in your restaurant file"),
+        (compact_count(food_mentions), f"{food_mentions:,}",
+         f"Food mentions scored, across {food_rows:,} business-food pairs"),
     )
     cells = "".join(
-        f'<div class="mx-tile"><strong>{escape(value)}</strong><span>{escape(label)}</span></div>'
-        for value, label in tiles
+        f'<div class="mx-tile" tabindex="0">'
+        f'<strong aria-hidden="true">{escape(short)}</strong>'
+        f'<small class="mx-exact">{escape(exact)}</small>'
+        f"<span>{escape(label)}</span></div>"
+        for short, exact, label in tiles
     )
     return f'<div class="mx-tiles">{cells}</div>'
 

@@ -4,6 +4,7 @@ from src.food_tour.model_explained import (
     BIBTEX,
     DECISIONS,
     breakdown_html,
+    compact_count,
     data_source_html,
     decisions_html,
     glance_html,
@@ -100,7 +101,15 @@ class ContentTests(unittest.TestCase):
         self.assertNotIn("<Shop>", html)
 
     def test_glance_and_decisions_render(self) -> None:
-        self.assertIn("6,159", glance_html(6159, 5994, 59832))
+        tiles = glance_html(6159, 5994, 59832)
+        self.assertIn(">6.2K<", tiles)
+        self.assertIn(">6,159<", tiles)
+        self.assertIn(">2022<", tiles)
+        self.assertIn("January 19, 2022", tiles)
+        self.assertEqual(compact_count(708_284), "708K")
+        self.assertEqual(compact_count(56_488), "56K")
+        self.assertEqual(compact_count(1_000), "1K")
+        self.assertEqual(compact_count(950), "950")
         html = decisions_html()
         self.assertEqual(html.count('class="mx-decision"'), len(DECISIONS))
         self.assertIn("without an API", html)
