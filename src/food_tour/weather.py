@@ -403,3 +403,157 @@ def stop_weather(
     if hour.rain_chance is not None:
         text += f", {hour.rain_chance}% chance of rain"
     return text
+
+
+# Forecasts get less certain with every day ahead; past a week, say so.
+CONFIDENT_FORECAST_DAYS = 7
+DANGER = "danger"
+CAUTION = "caution"
+CALM = "calm"
+
+
+@dataclass(frozen=True)
+class WeatherAlert:
+    """A plain warning about the weather, such as rain, storms, or wind."""
+
+    level: str  # DANGER, CAUTION, or CALM
+    icon: str
+    text: str
+
+
+def _in(codes: list[int], low: int, high: int) -> bool:
+    return any(low <= code <= high for code in codes)
+
+
+def alerts(
+    weather: DayWeather,
+    start: time | None = None,
+    end: time | None = None,
+) -> list[WeatherAlert]:
+    """What a walker most needs to know, worst first.
+
+    For a forecast, the visit window's hours are checked when given, so a
+    storm at 3 AM doesn't alarm an afternoon tour. For an estimate, the
+    alerts describe how often that weather happens at this time of year.
+    """
+    found: list[WeatherAlert] = []
+    if not weather.is_forecast:
+        chance = weather.rain_chance or 0
+        if chance >= 40:
+            found.append(WeatherAlert(CAUTION, "🌧️", f"Rain is common: it rained on {chance}% of these days"))
+        elif chance >= 20:
+            found.append(WeatherAlert(CAUTION, "🌦️", f"Rain is possible: it rained on {chance}% of these days"))
+        if weather.low <= 32:
+            found.append(WeatherAlert(CAUTION, "🥶", f"Usually freezing: lows around {weather.low:.0f}°F"))
+        if weather.high >= 88:
+            found.append(WeatherAlert(CAUTION, "🥵", f"Usually hot: highs around {weather.high:.0f}°F"))
+        if (weather.wind or 0) >= 20:
+            found.append(WeatherAlert(CAUTION, "💨", f"Often windy: winds around {weather.wind:.0f} mph"))
+        return found or [WeatherAlert(CALM, "🙂", "Usually pleasant walking weather")]
+
+    hours = weather.hours_between(start, end) if start and end else []
+    codes = [hour.code for hour in hours if hour.code is not None]
+    if not codes and weather.code is not None:
+        codes = [weather.code]
+    chances = [hour.rain_chance for hour in hours if hour.rain_chance is not None]
+    chance = max(chances) if chances else (weather.rain_chance or 0)
+    temps = [hour.temperature for hour in hours] or [weather.low, weather.high]
+    when = " during your visit" if hours else ""
+
+    if _in(codes, 95, 99):
+        found.append(WeatherAlert(DANGER, "⛈️", f"Thunderstorms expected{when}"))
+    if _in(codes, 71, 77) or _in(codes, 85, 86):
+        found.append(WeatherAlert(DANGER, "🌨️", f"Snow expected{when}"))
+    if _in(codes, 56, 57) or _in(codes, 66, 67):
+        found.append(WeatherAlert(DANGER, "🧊", f"Freezing rain{when}: icy sidewalks"))
+    if chance >= 50 or _in(codes, 63, 65) or _in(codes, 81, 82):
+        found.append(WeatherAlert(DANGER, "🌧️", f"Rain likely{when}: up to {chance}% chance"))
+    elif chance >= 25 or _in(codes, 51, 55) or _in(codes, 61, 61) or _in(codes, 80, 80):
+        found.append(WeatherAlert(CAUTION, "🌦️", f"Chance of rain{when}: up to {chance}%"))
+    wind = weather.wind or 0
+    if wind >= 25:
+        found.append(WeatherAlert(DANGER, "💨", f"Very windy: winds up to {wind:.0f} mph"))
+    elif wind >= 15:
+        found.append(WeatherAlert(CAUTION, "💨", f"Windy: winds up to {wind:.0f} mph"))
+    if max(temps) >= 90:
+        found.append(WeatherAlert(DANGER, "🥵", f"Very hot: up to {max(temps):.0f}°F"))
+    elif max(temps) >= 85:
+        found.append(WeatherAlert(CAUTION, "☀️", f"Hot: up to {max(temps):.0f}°F"))
+    if min(temps) <= 25:
+        found.append(WeatherAlert(DANGER, "🥶", f"Bitter cold: down to {min(temps):.0f}°F"))
+    elif min(temps) <= 35:
+        found.append(WeatherAlert(CAUTION, "🧣", f"Cold: down to {min(temps):.0f}°F"))
+    if _in(codes, 45, 48):
+        found.append(WeatherAlert(CAUTION, "🌫️", f"Fog{when}"))
+    return found or [WeatherAlert(CALM, "👍", "No rain, storms, or strong wind expected")]
+
+
+def reliability(weather: DayWeather, today: date) -> tuple[str, str]:
+    """``(badge, explanation)`` saying how much to trust this weather."""
+    if not weather.is_forecast:
+        return (
+            "Estimate · not a forecast",
+            f"Forecasts only reach {FORECAST_DAYS} days ahead, so this is the "
+            f"typical weather for {weather.day:%B} {weather.day.day} (give or take "
+            f"{WINDOW_DAYS} days) over the past {weather.years} years. Check the "
+            "real forecast closer to your trip.",
+        )
+    ahead = (weather.day - today).days
+    if ahead >= CONFIDENT_FORECAST_DAYS:
+        return (
+            "Forecast · less certain",
+            f"This is a real forecast, but {ahead} days out it can still change. "
+            "Check again closer to your trip.",
+        )
+    when = "today" if ahead == 0 else "tomorrow" if ahead == 1 else f"in {ahead} days"
+    return ("Live forecast", f"The latest forecast for your tour {when}.")
+
+
+def panel_html(
+    weather: DayWeather,
+    today: date,
+    start: time | None = None,
+    end: time | None = None,
+) -> str:
+    """A large, red-framed weather panel: badge, headline, alerts, source."""
+    from html import escape
+
+    badge, explanation = reliability(weather, today)
+    kind = "forecast" if weather.is_forecast else "estimate"
+    if weather.is_forecast:
+        headline = escape(weather.label)
+        icon = weather.emoji
+    else:
+        rainy = (weather.rain_chance or 0) >= 40
+        icon = "🌦️" if rainy else "🌤️"
+        headline = "Typical weather"
+    temps = (
+        f'<span class="wx-high">{weather.high:.0f}°F</span>'
+        f'<span class="wx-low">/ {weather.low:.0f}°F</span>'
+    )
+    details = []
+    during = window_summary(weather, start, end) if start and end else None
+    if during:
+        details.append(during)
+    if weather.is_forecast and weather.rain_chance is not None and not during:
+        details.append(f"{weather.rain_chance}% chance of rain that day")
+    if not weather.is_forecast:
+        details.append(f"Average high and low over the past {weather.years} years")
+    chips = "".join(
+        f'<li class="wx-alert wx-{alert.level}"><span aria-hidden="true">{alert.icon}</span>'
+        f"{escape(alert.text)}</li>"
+        for alert in alerts(weather, start, end)
+    )
+    return (
+        f'<section class="wx-panel wx-{kind}" aria-label="Weather for your tour">'
+        f'<div class="wx-top"><span class="wx-badge">{escape(badge)}</span>'
+        f'<span class="wx-date">{weather.day:%A, %B} {weather.day.day}, {weather.day.year}</span></div>'
+        f'<div class="wx-main"><span class="wx-icon" aria-hidden="true">{icon}</span>'
+        f'<div><div class="wx-headline">{headline}</div>'
+        f'<div class="wx-temps">{temps}</div></div></div>'
+        + (f'<p class="wx-details">{escape(" · ".join(details))}</p>' if details else "")
+        + f'<ul class="wx-alerts">{chips}</ul>'
+        f'<p class="wx-note">{escape(explanation)} Weather data by '
+        '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> '
+        "(CC BY 4.0).</p></section>"
+    )

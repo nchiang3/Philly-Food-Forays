@@ -166,3 +166,29 @@ class WeatherTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AlertTest(unittest.TestCase):
+    def test_storm_in_window_is_danger(self) -> None:
+        hours = tuple(HourWeather(h, 70, 80 if h == 14 else 10, 95 if h == 14 else 2) for h in range(24))
+        weather = DayWeather(DAY, "forecast", 75, 60, 80, 0.5, 28, 95, hours)
+        from src.food_tour.weather import DANGER, alerts, panel_html
+        found = alerts(weather, time(12), time(17))
+        self.assertEqual(found[0].level, DANGER)
+        self.assertIn("Thunderstorms", found[0].text)
+        self.assertTrue(any("Very windy" in alert.text for alert in found))
+        # A storm outside the visit window isn't flagged.
+        self.assertFalse(any("Thunder" in a.text for a in alerts(weather, time(17), time(20))))
+        html = panel_html(weather, DAY, time(12), time(17))
+        self.assertIn("Live forecast", html)
+        self.assertIn("wx-danger", html)
+
+    def test_estimate_badge_and_calm_day(self) -> None:
+        from src.food_tour.weather import CALM, alerts, panel_html
+        typical = DayWeather(date(2027, 5, 1), "typical", 70, 52, 10, 0.02, 9, 3, years=10)
+        self.assertEqual(alerts(typical)[0].level, CALM)
+        html = panel_html(typical, date(2026, 12, 5))
+        self.assertIn("Estimate · not a forecast", html)
+        self.assertIn("wx-estimate", html)
+        later = DayWeather(date(2026, 12, 15), "forecast", 50, 40, 5, 0, 5, 1)
+        self.assertIn("less certain", panel_html(later, date(2026, 12, 5)))
