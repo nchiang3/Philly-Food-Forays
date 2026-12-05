@@ -163,6 +163,14 @@ from food_tour.walking import (  # noqa: E402
 from food_tour.schedule import (  # noqa: E402
     ARRIVAL_COLUMN,
     DEFAULT_MINUTES_PER_STOP,
+    NOT_IN_WINDOW,
+    EARLIEST_START,
+    LATEST_END,
+    clock_time,
+    fixed_time,
+    stay_minutes,
+    suggest_windows,
+    window_ranges,
     VISIT_ORDER_COLUMN,
     plan_visit_order,
     route_leg_travel,
@@ -191,6 +199,8 @@ STOP_DETAILS_STEP = 3
 STATS_STEP = 4
 MODEL_STEP = 5
 CLOSE_TOGETHER = "Close to each other"
+SET_TIMES = "Start and end time"
+TIME_BUDGET = "Hours I have"
 NEAR_START = "Close to a starting point"
 FOOD_CHOICES = list(FOOD_ALIASES)
 
@@ -381,6 +391,11 @@ def stop_row_html(row: dict, number=None, note: str | None = None) -> str:
     tags = ""
     if multi_food_tour and row.get(FOOD_COLUMN):
         tags += stop_food_tags_html(row)
+    if fixed_time(row) is not None:
+        tags += (
+            '<span class="tour-row-tag tour-row-fixed">Be there at '
+            f"{format_visit_time(clock_time(fixed_time(row)))}</span>"
+        )
     if is_custom(row):
         tags += '<span class="tour-row-tag">Added by you · not in Yelp</span>'
     elif row.get(ADDED_COLUMN):
@@ -544,12 +559,89 @@ def find_places(query: str) -> list[dict] | None:
 
 CUSTOM_FORM_KEYS = (
     "custom_query", "custom_name", "custom_address", "custom_add_hours",
-    "custom_closed", "custom_pick",
+    "custom_closed", "custom_pick", "custom_set_time", "custom_arrive_at", "custom_stay",
 )
 
 
-def show_custom_stop_adder(foods: list[str]) -> None:
-    """Find a restaurant that isn't in the Yelp data and add it to the tour."""
+def fixed_time_conflicts(stops, start: time, end: time, minutes_per_stop: int) -> list[str]:
+    """Warnings for set-time stops that fall outside the visit window."""
+    window_start = start.hour * 60 + start.minute
+    window_end = end.hour * 60 + end.minute
+    messages = []
+    for row in stops:
+        appointment = fixed_time(row)
+        if appointment is None:
+            continue
+        stay = stay_minutes(row, minutes_per_stop)
+        if appointment < window_start or appointment + stay > window_end:
+            messages.append(
+                f"You need to be at {row['name']} at "
+                f"{format_visit_time(clock_time(appointment))} for {stay} minutes, "
+                f"but your tour window is {format_visit_time(start)} to "
+                f"{format_visit_time(end)}. Change the window to include it, or "
+                "it will be left off the tour."
+            )
+    return messages
+
+
+def choose_budget_window(slot, stops, weekday, budget_minutes, minutes_per_stop, start):
+    """Offer the start times that fit the most stops in the time budget.
+
+    Returns the chosen ``(start, end)``. Set-time stops are always kept, so
+    with one the windows are the ones around it.
+    """
+    hours = f"{budget_minutes / 60:g} hour" + ("" if budget_minutes == 60 else "s")
+    with slot:
+        if not stops:
+            st.caption("Add stops to see the best times to go.")
+            return time(12, 0), clock_time(12 * 60 + budget_minutes)
+        options = suggest_windows(stops, weekday, budget_minutes, minutes_per_stop, start)
+        if not options:
+            st.warning(
+                f"No {hours} window on {weekday} fits your tour"
+                + (
+                    " and your set-time stop. Add more hours, or check that the set "
+                    "time and stay fit in that many hours."
+                    if any(fixed_time(row) is not None for row in stops)
+                    else ". Add more hours or fewer stops."
+                )
+            )
+            return time(12, 0), clock_time(12 * 60 + budget_minutes)
+        by_start = {option.start: option for option in options}
+        if st.session_state.get("budget_start") not in by_start:
+            st.session_state.pop("budget_start", None)
+        best = options[0]
+        fit = (
+            f"all {best.total} stops fit"
+            if best.fits == best.total
+            else f"up to {best.fits} of your {best.total} stops fit"
+        )
+        anchor = next((row for row in stops if fixed_time(row) is not None), None)
+        around = (
+            f" around your {format_visit_time(clock_time(fixed_time(anchor)))} stop at {anchor['name']}"
+            if anchor
+            else ""
+        )
+        st.markdown(
+            f"**Best times to go{around}:** with {hours} on {weekday}, {fit} if you "
+            f"start at {window_ranges(options)}."
+        )
+        chosen = st.selectbox(
+            "Start your tour at",
+            list(by_start),
+            format_func=lambda minute: by_start[minute].label,
+            key="budget_start",
+        )
+        option = by_start[chosen]
+        return option.start_time, option.end_time
+
+
+NOT_FOOD_STOP = "Not a food stop"
+
+
+def show_custom_stop_adder(foods: list[str], visit_planned: bool) -> None:
+    """Add a place by hand: a spot missing from the Yelp data, or somewhere
+    the person has to be at a set time."""
     if st.session_state.pop("custom_clear_form", False):
         for key in CUSTOM_FORM_KEYS:
             st.session_state.pop(key, None)
@@ -557,15 +649,18 @@ def show_custom_stop_adder(foods: list[str]) -> None:
     added = st.session_state.pop("custom_added", None)
     if added:
         st.success(f"Added {added} to your tour. It's on the map and in every later step.")
-    with st.expander(
-        "Add a restaurant that isn't in Yelp",
+    with st.container(key="manual-stop"), st.expander(
+        "Manually add a stop",
         icon=":material/add_location_alt:",
         expanded=bool(st.session_state.get("custom_results")),
     ):
-        st.caption(
+        st.markdown(
             "The Yelp data is from early 2022, so newer spots are missing. Find "
             "one on OpenStreetMap, or type its address. It joins your tour without "
-            "a score or reviews."
+            "a score or reviews.  \n"
+            "Have to be somewhere at a specific time, like a reservation, a tour, "
+            "or a show? Add that stop here too, say when you need to be there, and "
+            "the tour is planned around it."
         )
         mode = st.radio(
             "Find it by", ["Name", "Address"], horizontal=True, key="custom_mode"
@@ -575,7 +670,7 @@ def show_custom_stop_adder(foods: list[str]) -> None:
         if mode == "Name":
             query_column, button_column = st.columns([4, 1], vertical_alignment="bottom")
             query = query_column.text_input(
-                "Restaurant name", key="custom_query", placeholder="For example, Down North Pizza"
+                "Place name", key="custom_query", placeholder="For example, Down North Pizza"
             )
             if button_column.button(
                 "Search", key="custom_search", icon=":material/search:", width="stretch"
@@ -606,21 +701,41 @@ def show_custom_stop_adder(foods: list[str]) -> None:
                 if not name:
                     name = st.text_input("Name for this stop", key="custom_name")
         else:
-            name = st.text_input("Restaurant name", key="custom_name")
+            name = st.text_input("Place name", key="custom_name")
             address = st.text_input(
                 "Street address in Philadelphia",
                 key="custom_address",
                 placeholder="For example, 3850 Lancaster Ave",
             )
 
-        food = foods[0]
-        hours_column = st.container()
-        if len(foods) > 1:
-            food_column, hours_column = st.columns(2, vertical_alignment="bottom")
-            food = food_column.selectbox(
-                "Which of your foods is it for?", foods, key="custom_food"
+        food_column, set_time_column = st.columns(2, vertical_alignment="bottom")
+        food = food_column.selectbox(
+            "What is this stop for?", [*foods, NOT_FOOD_STOP], key="custom_food"
+        )
+        food = "" if food == NOT_FOOD_STOP else food
+        set_time = set_time_column.toggle(
+            "I need to be here at a set time",
+            key="custom_set_time",
+            help="For a reservation, a tour, a show, or meeting someone.",
+        )
+        arrive_at = None
+        stay = None
+        if set_time:
+            arrive_column, stay_column = st.columns(2)
+            arrive_at = arrive_column.selectbox(
+                "Be there at", VISIT_TIMES, index=VISIT_TIMES.index(time(14, 0)),
+                format_func=format_visit_time, key="custom_arrive_at",
             )
-        add_hours = hours_column.toggle(
+            stay = stay_column.slider(
+                "How long will you be there?", 15, 240, 60, step=15,
+                format="%d min", key="custom_stay",
+            )
+            if not visit_planned:
+                st.caption(
+                    "Adding it turns on \"Filter by planned visit date and time\", "
+                    "so the tour can be scheduled around it."
+                )
+        add_hours = False if set_time else st.toggle(
             "Add opening hours (optional)",
             key="custom_add_hours",
             help=(
@@ -668,11 +783,18 @@ def show_custom_stop_adder(foods: list[str]) -> None:
                 )
                 return
             latitude, longitude, source = found[0]["latitude"], found[0]["longitude"], TYPED_SOURCE
-        row = custom_stop(name, address, latitude, longitude, food, hours, source)
+        row = custom_stop(
+            name, address, latitude, longitude, food, hours, source,
+            arrive_at=arrive_at, stay=stay,
+        )
         stops = custom_stops()
         if all(stop["business_id"] != row["business_id"] for stop in stops):
             stops.append(row)
-        st.session_state["custom_added"] = row["name"]
+        st.session_state["custom_added"] = row["name"] + (
+            f" (be there at {format_visit_time(arrive_at)})" if arrive_at else ""
+        )
+        if arrive_at and not visit_planned:
+            st.session_state["turn_on_visit_filter"] = True
         st.session_state["custom_clear_form"] = True
         st.rerun()
 
@@ -1482,7 +1604,11 @@ with content, st.container(key="planning-panel"):
     st.markdown("**Optional filters**")
     visit_panel, planner_distance_panel = st.columns(2)
     with visit_panel, st.container(border=True, key="visit-filters"):
-        filter_by_visit = st.toggle("Filter by planned visit date and time", value=False)
+        if st.session_state.pop("turn_on_visit_filter", False):
+            st.session_state["filter_by_visit"] = True
+        filter_by_visit = st.toggle(
+            "Filter by planned visit date and time", value=False, key="filter_by_visit"
+        )
         visit_date = st.date_input(
             "Date visiting",
             value=date.today(),
@@ -1498,25 +1624,58 @@ with content, st.container(key="planning-panel"):
             ),
         )
         visit_day = visit_date.strftime("%A")
-        visit_column_a, visit_column_b = st.columns(2)
-        visit_start_time = visit_column_a.selectbox(
-            "Start Time",
-            VISIT_TIMES[:-1],
-            index=VISIT_TIMES.index(time(12, 0)),
-            format_func=format_visit_time,
+        window_mode = st.radio(
+            "Plan by",
+            [SET_TIMES, TIME_BUDGET],
+            horizontal=True,
+            key="window_mode",
             disabled=not filter_by_visit,
+            help=(
+                "Set your own start and end time, or say how many hours you "
+                "have and the app suggests when to go."
+            ),
         )
-        end_time_options = [value for value in VISIT_TIMES if value > visit_start_time]
-        default_end_time = time(17, 0)
-        if default_end_time not in end_time_options:
-            default_end_time = end_time_options[-1]
-        visit_end_time = visit_column_b.selectbox(
-            "End Time",
-            end_time_options,
-            index=end_time_options.index(default_end_time),
-            format_func=format_visit_time,
-            disabled=not filter_by_visit,
-        )
+        budget_mode = filter_by_visit and window_mode == TIME_BUDGET
+        budget_minutes = 0
+        window_slot = None
+        if window_mode == TIME_BUDGET:
+            budget_hours = st.slider(
+                "How many hours do you have?",
+                1.0, 12.0, 3.0, step=0.5,
+                format="%.1f hours",
+                key="budget_hours",
+                disabled=not filter_by_visit,
+            )
+            budget_minutes = round(budget_hours * 60)
+            # Filled in once the tour is known, with the start times that fit it.
+            window_slot = st.container()
+            # Until then, rank restaurants open at any point that day.
+            visit_start_time = clock_time(EARLIEST_START)
+            visit_end_time = clock_time(LATEST_END)
+        else:
+            visit_column_a, visit_column_b = st.columns(2)
+            visit_start_time = visit_column_a.selectbox(
+                "Start Time",
+                VISIT_TIMES[:-1],
+                index=VISIT_TIMES.index(time(12, 0)),
+                format_func=format_visit_time,
+                disabled=not filter_by_visit,
+                key="visit_start",
+            )
+            end_time_options = [value for value in VISIT_TIMES if value > visit_start_time]
+            default_end_time = time(17, 0)
+            if default_end_time not in end_time_options:
+                default_end_time = end_time_options[-1]
+            if st.session_state.get("visit_end") not in end_time_options:
+                st.session_state.pop("visit_end", None)
+            visit_end_time = visit_column_b.selectbox(
+                "End Time",
+                end_time_options,
+                index=end_time_options.index(default_end_time),
+                format_func=format_visit_time,
+                disabled=not filter_by_visit,
+                key="visit_end",
+            )
         minutes_per_stop = st.slider(
             "Minutes at each stop (walking time is added)",
             10,
@@ -1532,6 +1691,11 @@ with content, st.container(key="planning-panel"):
         tour_forecast = tour_date_weather(visit_date) if filter_by_visit else None
         if filter_by_visit and tour_forecast is None:
             st.caption("Weather for this date isn't available right now.")
+        if filter_by_visit and not budget_mode:
+            for message in fixed_time_conflicts(
+                custom_stops(), visit_start_time, visit_end_time, minutes_per_stop
+            ):
+                st.warning(message)
 
 if active_step == 2:
     content.header("2. Preview the map")
@@ -1636,9 +1800,27 @@ tour_stops += [
     for row in custom_stops()
 ]
 food_coverage = coverage_message(selected_foods, ranked_by_food, tour_stops)
+# The walk's starting point, when the person picked one.
+route_start = None
+route_start_label = ""
+if filter_by_distance and distance_mode == NEAR_START and start_name != TOP_RANKED_START:
+    route_start = LANDMARKS[start_name]
+    route_start_label = start_name
+if budget_mode:
+    visit_start_time, visit_end_time = choose_budget_window(
+        window_slot, tour_stops, visit_day, budget_minutes, minutes_per_stop, route_start
+    )
+elif window_slot is not None:
+    with window_slot:
+        st.caption("Turn on the filter above to see the best times to go.")
 if active_step == 1:
     with content:
         show_weather_panel(tour_forecast, visit_start_time, visit_end_time)
+        if not filter_by_visit and any(fixed_time(row) is not None for row in tour_stops):
+            st.info(
+                "One of your stops has a set time. Turn on \"Filter by planned visit "
+                "date and time\" so the tour is planned around it."
+            )
         st.subheader("Restaurant preview")
         st.caption(
             model_explained.score_explainer(
@@ -1646,9 +1828,13 @@ if active_step == 1:
                 minimum_mentions,
                 open_only,
                 (
-                    visit_day,
-                    format_visit_time(visit_start_time),
-                    format_visit_time(visit_end_time),
+                    (visit_day, None, None)
+                    if budget_mode
+                    else (
+                        visit_day,
+                        format_visit_time(visit_start_time),
+                        format_visit_time(visit_end_time),
+                    )
                 )
                 if filter_by_visit
                 else None,
@@ -1675,23 +1861,13 @@ if active_step == 1:
         else:
             st.info("No restaurants match your filters.")
         if selected_foods:
-            show_custom_stop_adder(selected_foods)
+            show_custom_stop_adder(selected_foods, filter_by_visit)
 
 route_rows = []
 skipped = []
 plan = []
 walking = None
 if tour_stops and active_step >= 2:
-    route_start = None
-    route_start_label = ""
-    if (
-        filter_by_distance
-        and distance_mode == NEAR_START
-        and start_name != TOP_RANKED_START
-    ):
-        route_start = LANDMARKS[start_name]
-        route_start_label = start_name
-
     if filter_by_visit:
         if edits.order is None:
             plan = plan_visit_order(
@@ -1716,7 +1892,7 @@ if tour_stops and active_step >= 2:
         # The order was planned with estimated walks. Re-time it with the
         # street walking times; if that pushes a stop out of the window, drop
         # it and measure the shorter route again.
-        for _attempt in range(3):
+        for _attempt in range(5):
             walking = get_walking_route(route_points(scheduled, route_start))
             measured = add_route_legs(scheduled, route_start, walking)
             retimed = schedule_in_order(
@@ -1738,9 +1914,36 @@ if tour_stops and active_step >= 2:
                 for row in retimed
                 if row[VISIT_ORDER_COLUMN] is None
             ]
-            scheduled = still
             if not dropped:
+                scheduled = still
                 break
+            late_fixed = next(
+                (row for row in dropped if fixed_time(row) is not None), None
+            )
+            ids = [row["business_id"] for row in measured]
+            before = (
+                [
+                    row for row in measured[: ids.index(late_fixed["business_id"])]
+                    if fixed_time(row) is None
+                ]
+                if late_fixed is not None
+                else []
+            )
+            if before:
+                # Street walks made a set-time stop late. Keep it, and drop
+                # the stop just before it instead.
+                give_way = before[-1]
+                scheduled = [row for row in measured if row is not give_way]
+                skipped = [
+                    {
+                        key: value
+                        for key, value in give_way.items()
+                        if key not in (LEG_COLUMN, CUMULATIVE_COLUMN, WALK_MINUTES_COLUMN)
+                    }
+                    | {VISIT_ORDER_COLUMN: None, ARRIVAL_COLUMN: NOT_IN_WINDOW}
+                ] + skipped
+                continue
+            scheduled = still
             skipped = dropped + skipped
         else:
             walking = get_walking_route(route_points(scheduled, route_start))

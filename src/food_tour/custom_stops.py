@@ -27,9 +27,10 @@ from typing import Any
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from .hours import WEEKDAYS, format_day_hours, format_weekly_hours
+from .hours import WEEKDAYS, format_clock, format_day_hours, format_weekly_hours
 from .multi_food import FOOD_COLUMN, OTHER_FOODS_COLUMN
 from .ranking import HOURS_JSON_COLUMN
+from .schedule import FIXED_TIME_COLUMN, STAY_COLUMN, fixed_time
 from .tour_edits import ADDED_COLUMN
 from .walking import USER_AGENT
 
@@ -208,6 +209,15 @@ def new_custom_id(name: str, latitude: float, longitude: float) -> str:
     return f"{CUSTOM_ID_PREFIX}{name.strip().lower()}@{latitude:.5f},{longitude:.5f}"
 
 
+def appointment_hours(arrive_at: int, stay: int) -> str:
+    """Yelp-style hours open only for the set visit, every day, so the
+    scheduler can reach the stop exactly at ``arrive_at`` (minutes after
+    midnight) and nowhere else."""
+    end = min(arrive_at + stay, 24 * 60 - 1)
+    span = f"{arrive_at // 60}:{arrive_at % 60}-{end // 60}:{end % 60}"
+    return json.dumps({day: span for day in WEEKDAYS})
+
+
 def custom_stop(
     name: str,
     address: str,
@@ -216,9 +226,20 @@ def custom_stop(
     food: str,
     hours: str | None = None,
     source: str = OSM_SOURCE,
+    arrive_at: time | None = None,
+    stay: int | None = None,
 ) -> dict[str, Any]:
-    """A tour row for a restaurant the person adds themselves."""
-    return {
+    """A tour row for a place the person adds themselves.
+
+    With ``arrive_at`` the stop has a set time (a reservation, a tour, a
+    show): the plan must reach it then and stay ``stay`` minutes. Its hours
+    are replaced by that one slot, so every scheduler honors it.
+    """
+    fixed = arrive_at.hour * 60 + arrive_at.minute if arrive_at is not None else None
+    if fixed is not None:
+        stay = stay or 60
+        hours = appointment_hours(fixed, stay)
+    row = {
         "business_id": new_custom_id(name, latitude, longitude),
         "name": name.strip(),
         "address": address.strip(),
@@ -234,6 +255,14 @@ def custom_stop(
         CUSTOM_COLUMN: True,
         SOURCE_COLUMN: source,
     }
+    if fixed is not None:
+        row[FIXED_TIME_COLUMN] = fixed
+        row[HOURS_UNKNOWN_COLUMN] = False
+        row["opening hours"] = f"Be here at {format_clock(fixed)}"
+        row["business_id"] += f"@{fixed}"
+    if stay:
+        row[STAY_COLUMN] = int(stay)
+    return row
 
 
 def is_custom(row: dict[str, Any]) -> bool:
@@ -245,7 +274,11 @@ def hours_unknown(row: dict[str, Any]) -> bool:
 
 
 def day_hours(row: dict[str, Any], weekday: str, hours_key: str = HOURS_JSON_COLUMN) -> str:
-    """One day's hours for display; "Hours not given" for a custom stop without them."""
+    """One day's hours for display; "Hours not given" for a custom stop without
+    them, and the set time for a stop you need to reach at a set time."""
+    appointment = fixed_time(row)
+    if appointment is not None:
+        return f"Be here at {format_clock(appointment)}"
     if hours_unknown(row):
         return HOURS_NOT_GIVEN
     return format_day_hours(row.get(hours_key), weekday)
@@ -253,6 +286,8 @@ def day_hours(row: dict[str, Any], weekday: str, hours_key: str = HOURS_JSON_COL
 
 def week_hours(row: dict[str, Any], hours_key: str = HOURS_JSON_COLUMN) -> list[tuple[str, str]]:
     """``(weekday, hours)`` for all seven days, honoring custom stops."""
+    if fixed_time(row) is not None:
+        return [("Your set time", day_hours(row, WEEKDAYS[0], hours_key))]
     return [(day, day_hours(row, day, hours_key)) for day in WEEKDAYS]
 
 

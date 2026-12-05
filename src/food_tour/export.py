@@ -23,7 +23,7 @@ from .hours import WEEKDAYS, format_clock
 from .weather import DayWeather, advice, stop_weather, summary as weather_summary, window_summary
 from .multi_food import FOOD_COLUMN, foods_label, stop_foods
 from .route import CUMULATIVE_COLUMN, LEG_COLUMN, WALK_MINUTES_COLUMN
-from .schedule import DEFAULT_MINUTES_PER_STOP, leg_walk_minutes
+from .schedule import DEFAULT_MINUTES_PER_STOP, leg_walk_minutes, stay_minutes
 from .stop_details import (
     full_address,
     google_maps_place_url,
@@ -131,7 +131,7 @@ def build_tour_plan(
             start_minute = visit.arrival
         elif planned_window is None:
             if position > 1:
-                clock += stay + _walk_estimate(row)
+                clock += stay_minutes(route_rows[position - 2], stay) + _walk_estimate(row)
             start_minute = clock
         else:
             start_minute = None
@@ -246,7 +246,7 @@ def _plan_stop(
         address=address,
         maps_url=google_maps_place_url(row, address),
         start_minute=start_minute,
-        stay_minutes=stay,
+        stay_minutes=stay_minutes(row, stay),
         walk_miles=row.get(LEG_COLUMN) if position is not None else None,
         walk_minutes=int(walk_minutes) if walk_minutes is not None else None,
         day_hours=day_hours(row, weekday, HOURS_KEY) if weekday else None,
