@@ -11,6 +11,7 @@ from src.food_tour.model_explained import (
     ranking_intro_html,
     ranking_terms_html,
     score_components,
+    score_explainer,
 )
 from src.food_tour.ranking import rank_restaurants
 
@@ -107,3 +108,30 @@ class ContentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScoreExplainerTest(unittest.TestCase):
+    def test_names_food_and_filters(self) -> None:
+        text = score_explainer(
+            ["Cheesesteak"], 5, True, ("Saturday", "12:00 PM", "5:00 PM"), True
+        )
+        self.assertIn("out of 100", text)
+        self.assertIn("other Cheesesteak spots", text)
+        self.assertIn("at least 5 reviews that mention Cheesesteak", text)
+        self.assertIn("are marked open on Yelp", text)
+        self.assertIn("are open Saturday from 12:00 PM to 5:00 PM", text)
+        self.assertIn("(55%", text)
+        self.assertIn("(30%)", text)
+        self.assertIn("(15%)", text)
+        self.assertIn("doesn't change the scores", text)
+
+    def test_leaves_out_unused_filters(self) -> None:
+        text = score_explainer(["Hoagie", "Water Ice"], 1, False)
+        self.assertIn("For Hoagie and Water Ice", text)
+        self.assertIn("places for the same food", text)
+        self.assertIn("at least 1 review that mentions that food.", text)
+        self.assertNotIn("marked open", text)
+        self.assertNotIn("Walking distance", text)
+
+    def test_empty_without_foods(self) -> None:
+        self.assertEqual(score_explainer([], 5, True), "")

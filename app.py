@@ -1361,6 +1361,21 @@ food_coverage = coverage_message(selected_foods, ranked_by_food, tour_stops)
 if active_step == 1:
     with content:
         st.subheader("Restaurant preview")
+        st.caption(
+            model_explained.score_explainer(
+                selected_foods,
+                minimum_mentions,
+                open_only,
+                (
+                    visit_day,
+                    format_visit_time(visit_start_time),
+                    format_visit_time(visit_end_time),
+                )
+                if filter_by_visit
+                else None,
+                filter_by_distance,
+            )
+        )
         mix = f" ({food_mix(tour_stops, selected_foods)})" if multi_food_tour else ""
         st.caption(
             f"{len(tour_stops):,} tour picks{mix} · {len(filtered):,} matching "
@@ -1369,8 +1384,7 @@ if active_step == 1:
         )
         if multi_food_tour:
             st.caption(
-                "Your foods take turns on the tour, best spots first. Each "
-                "score compares a restaurant with the others for the same food."
+                "Your foods take turns on the tour, best spots first."
             )
             st.html(food_legend_html(selected_foods, pool))
         if food_coverage and pool:

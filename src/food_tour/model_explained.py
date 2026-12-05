@@ -16,7 +16,7 @@ from typing import Any
 
 from .chains import REFERENCE_COUNT
 from .distance import ANCHOR_CANDIDATES
-from .multi_food import food_color
+from .multi_food import food_color, foods_label
 from .ranking import (
     FOOD_REVIEW_SHARE_COLUMN,
     FOOD_REVIEW_VOLUME_WEIGHT,
@@ -481,3 +481,53 @@ def limitations_html() -> str:
   </ul>
 </section>
 """
+
+
+def score_explainer(
+    foods: list[str],
+    minimum_mentions: int,
+    open_only: bool,
+    visit: tuple[str, str, str] | None = None,
+    distance_filter: bool = False,
+) -> str:
+    """Short, plain-language note on what the preview's scores mean.
+
+    It names the chosen foods and the filters that decide which restaurants
+    are scored together, since the volume term and the sentiment prior are
+    both measured against that group. ``visit`` is ``(day, start, end)``
+    with the times already formatted for display.
+    """
+    if not foods:
+        return ""
+    if len(foods) == 1:
+        food = foods[0]
+        compared = f"other {food} spots"
+    else:
+        food = "that food"
+        compared = "places for the same food"
+    reviews = "review that mentions" if minimum_mentions == 1 else "reviews that mention"
+    rules = [f"have at least {minimum_mentions} {reviews} {food}"]
+    if open_only:
+        rules.append("are marked open on Yelp")
+    if visit is not None:
+        day, start, end = visit
+        rules.append(f"are open {day} from {start} to {end}")
+    group = rules[0] if len(rules) == 1 else ", ".join(rules[:-1]) + f" and {rules[-1]}"
+    text = (
+        f"**What the score means:** Each score is out of 100 and compares a "
+        f"restaurant with the {compared} that fit your filters. For "
+        f"{foods_label(foods)}, these places {group}. The score blends how "
+        f"positive the reviews about {food} are "
+        f"({_percent(SENTIMENT_WEIGHT)}, pulled toward the average when there "
+        f"are only a few), how many reviews mention it "
+        f"({_percent(FOOD_REVIEW_VOLUME_WEIGHT)}), and how much of the "
+        f"restaurant's reviews are about it "
+        f"({_percent(FOOD_SPECIALTY_WEIGHT)}). Scores are relative to this "
+        f"group, so changing these filters can shift them."
+    )
+    if distance_filter:
+        text += (
+            " Walking distance only decides which top spots make the tour; "
+            "it doesn't change the scores."
+        )
+    return text
