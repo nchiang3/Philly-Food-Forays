@@ -28,7 +28,15 @@ from .ranking import (
 )
 from .restrooms import NEAREST_RESTROOM_MAX_MILES, RESTROOM_RADIUS_MILES
 from .review_highlights import MAX_REVIEWS_PER_BUSINESS
-from .schedule import DEFAULT_MINUTES_PER_STOP, STRAIGHT_LINE_DETOUR, WALK_MINUTES_PER_MILE
+from .hours import format_clock
+from .schedule import (
+    DEFAULT_MINUTES_PER_STOP,
+    EARLIEST_START,
+    START_STEP_MINUTES,
+    STRAIGHT_LINE_DETOUR,
+    WALK_MINUTES_PER_MILE,
+)
+from .weather import FORECAST_DAYS, HISTORY_YEARS, WINDOW_DAYS
 
 
 # Measured from the team's copy of the Yelp Open Dataset (the JSON files in
@@ -183,7 +191,9 @@ PIPELINE = (
     ("3", "Score sentences", "TF-IDF + logistic regression labels each food sentence negative, neutral or positive"),
     ("4", "Aggregate", "Count positive, neutral and negative mentions per business and food"),
     ("5", "Rank", "Shrunk sentiment, log-scaled volume and food specialty give one score per restaurant"),
-    ("6", "Build the tour", "Distance, chain, hours and routing rules turn the ranking into a walk"),
+    ("6", "Build the tour", "Distance, chain, hours and routing rules turn the ranking into a walk, "
+     "with your own added stops, set-time stops, an optional \"Hours I have\" window, and the "
+     "weather for your date"),
 )
 
 
@@ -245,7 +255,8 @@ def ranking_intro_html() -> str:
   <h3>Recommendation score</h3>
   <p>Each restaurant that matches the search gets a 0-100 score built from three parts. The
   pool for the prior and the volume maximum is the set of restaurants that pass the current filters
-  (food, minimum reviews, open-only and visit window).</p>
+  (food, minimum reviews, open-only and visit window; in "Hours I have" mode, open at any time
+  on your date). Stops you add yourself aren't in the Yelp data, so they have no score.</p>
   <div class="mx-weights" role="img" aria-label="Score weights: {_percent(SENTIMENT_WEIGHT)} sentiment, {_percent(FOOD_REVIEW_VOLUME_WEIGHT)} food review volume, {_percent(FOOD_SPECIALTY_WEIGHT)} food specialty">
     {"".join(f'<span class="mx-seg-{key}" style="flex: {weight}">{_percent(weight)} {escape(label)}</span>' for key, label, weight in SEGMENTS)}
   </div>
@@ -371,12 +382,13 @@ DECISIONS = (
         "sandwich from a stall next door. The food specialty term keeps them from ranking high.",
     ),
     (
-        "Distance filter instead of K-means",
+        "Walking-distance filter",
         "Two modes: every stop within the limit of every other stop, or every stop within the "
         "limit of a start. Straight-line haversine miles from Yelp coordinates. On by default "
         "at 1 mile; a tour with more than 3 miles of walking gets a warning on the map.",
-        "Clustering groups places by location but does not pick which top places to visit. A "
-        "direct distance constraint on the ranked list answers the tourist's question.",
+        "A direct distance limit on the ranked list answers the tourist's question: which top "
+        "places can I walk between? Clustering (such as K-means) was considered, but it only "
+        "groups places by location and doesn't choose which top places to visit.",
         "Straight lines understate walks by about 20-40%, which the app notes.",
     ),
     (
@@ -406,9 +418,12 @@ DECISIONS = (
         "With a visit window, schedule a few candidate orders: soonest-available first (ties to "
         "the one closing sooner, or to the nearest), and the shortest walk and its reverse. Keep "
         "the one that fits the most stops, then has the least walking plus waiting. Overnight "
-        "hours carry over.",
+        "hours carry over. Hours are checked for the weekday of the date you pick. A "
+        "set-time stop is treated as open only for its slot, and is tried at every position "
+        "in each order, so the plan keeps it whenever it can.",
         "Never sends you to a closed door, and stops the earliest-available rule from zigzagging "
-        "across town when several places are open at once.",
+        "across town when several places are open at once. A greedy order alone could walk "
+        "past a reservation; trying every position keeps it.",
         "Compares a handful of orders rather than every one, and picks the order with estimated "
         "walks before the street route is known.",
     ),
@@ -420,7 +435,9 @@ DECISIONS = (
         f"{STRAIGHT_LINE_DETOUR:g} for city streets, at {WALK_MINUTES_PER_MILE} minutes a mile), "
         "then re-timed with the street walking minutes from the routing service. A stop that "
         "the real walks push past closing or past the window is dropped and the route measured "
-        "again. A tour from a landmark also counts the walk to the first stop.",
+        "again; if the late stop has a set time, the stop just before it is dropped instead. A "
+        "set-time stop keeps its own stay length. A tour from a landmark also counts the walk "
+        "to the first stop.",
         "A fixed pace treated a one-block hop and a mile-long walk the same, so arrival times, "
         "\"closes soon\" warnings and calendar events drifted on spread-out tours. The same "
         "times now drive the itinerary, the stop notes and every export (calendar, PDF, Word, "
@@ -448,9 +465,11 @@ DECISIONS = (
     ),
     (
         "Review highlights without an API",
-        "For each stop, keep up to the "
-        f"{MAX_REVIEWS_PER_BUSINESS:,} most recent sentences about the food, count the words that "
-        "appear with it, and quote the real 4-5 star and 1-2 star sentences that best match them.",
+        "Optional: shown as \"What reviewers say\" on Stop details only after you upload the "
+        "compact review highlights file or the full review file on Instructions. For each stop, "
+        f"read up to its {MAX_REVIEWS_PER_BUSINESS:,} most recent reviews, count the words that "
+        "appear with the food, and quote the real 4-5 star and 1-2 star sentences that best "
+        "match them. Stops you add yourself have no reviews, so they get no highlights.",
         "The team chose not to add a paid LLM API key. Extractive summaries cost nothing, run "
         "offline, and every quote is a real reviewer's words, so nothing can be hallucinated.",
         "Less fluent than a written summary, and word counts can miss sarcasm or negation.",
@@ -464,6 +483,54 @@ DECISIONS = (
         "for turn-by-turn directions.",
         "Community-mapped restroom data can be incomplete or out of date, and is thin in South "
         "Philadelphia, so some stops have no listing nearby.",
+    ),
+    (
+        "Manually add a stop",
+        "Find a place with OpenStreetMap's free Nominatim search (only when you press Search, "
+        "cached for a day, at most one request a second) or type an address. Pick which food "
+        "it's for, or \"Not a food stop\", and optionally enter opening hours. It joins the tour "
+        "with no score, skips the filters, and stays until you remove it.",
+        "The Yelp snapshot is from early 2022, so newer spots are missing. A key-free search "
+        "that follows the service's usage policy fills that gap without an account or cost.",
+        "OpenStreetMap can miss small or brand-new places. Added stops have no score or reviews, "
+        "a stop without hours is planned as if open (with a reminder to check), and added stops "
+        "are cleared when the page is refreshed.",
+    ),
+    (
+        "Set-time stops and \"Hours I have\"",
+        "A stop can be marked \"I need to be here at a set time\", with an arrival time and how "
+        "long you'll stay; the plan reaches it exactly then. In \"Hours I have\" mode, the app "
+        f"tries a start every {START_STEP_MINUTES} minutes from {format_clock(EARLIEST_START)}, "
+        "plans each window, and offers the ones that fit the most stops, always around any "
+        "set-time stop. A set time outside a chosen start and end time gets a warning.",
+        "People often have a reservation or a show, or know how long they have rather than "
+        "exactly when. Building those into the plan beats leaving people to work around it.",
+        "Windows are compared with estimated walks before street routes are known, starts are "
+        "on the half hour, and a tight set time may push other stops off the tour.",
+    ),
+    (
+        "Weather for your date",
+        f"Open-Meteo's free, key-less APIs. Within {FORECAST_DAYS} days: the forecast, with hourly "
+        "temperatures and rain chances for the visit window and each stop's arrival. Later "
+        f"dates: an estimate averaging the same calendar days (give or take {WINDOW_DAYS}) over "
+        f"the past {HISTORY_YEARS} years of the historical archive, with highs, lows and the "
+        "share of days with at least 1 mm of rain. Alerts flag storms, rain, snow, wind, heat and "
+        "cold, and a badge says live forecast, less certain (a week or more out), or estimate.",
+        "Weather shapes a walking tour more than almost anything else, and this needs no account "
+        "or key (the data is CC BY 4.0 and credited on the page).",
+        "One point (City Hall) stands in for the whole tour. Estimates are typical weather, not "
+        "a forecast, and describe temperature and rain only, since the archive's daily sky codes "
+        "are too coarse to describe a typical day.",
+    ),
+    (
+        "Check-before-you-go notes",
+        "A small warning icon on each step, and text in every export, asks people to check "
+        "Google Maps for current hours, says the app can't confirm accessibility or "
+        "food-allergy information, and points to outside reviews, calling the business, and "
+        "Philadelphia's Office for People with Disabilities.",
+        "The data can't answer these questions, and saying so plainly is better than implying "
+        "the plan has checked them. Hover popups keep the pages uncluttered.",
+        "The notes name the gap but don't close it; accessibility data is a next step.",
     ),
 )
 
@@ -496,9 +563,9 @@ def limitations_html() -> str:
       measure sentence-level accuracy directly.</li>
     <li>Score weights are fixed by judgement; a sensitivity check or a short user study would
       show how much the rankings depend on them.</li>
-    <li>Hours are by weekday only, so holidays and special closures are not checked; a
-      calendar-date filter is a possible next step. Hours can also change, so the app
-      asks people to check Google Maps before they go.</li>
+    <li>You pick a date, but hours are checked by its weekday only, so holidays and special
+      closures are not checked. Hours can also change, so the app asks people to check Google
+      Maps before they go.</li>
     <li>The app can't confirm accessibility (step-free entrances, accessible restrooms)
       or how a business handles food allergies, and we recognize this is a limitation.
       The app points people to outside reviews, calling the business, and the
