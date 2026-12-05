@@ -697,30 +697,12 @@ def tour_date_weather(day: date) -> tour_weather.DayWeather | None:
         return None
 
 
-def show_weather_card(
-    weather: tour_weather.DayWeather, start: time, end: time
+def show_weather_panel(
+    weather: tour_weather.DayWeather | None, start: time, end: time
 ) -> None:
-    """The tour date's weather, what it means during the visit, and tips."""
-    with st.container(border=True, key="weather-card"):
-        heading = "Forecast" if weather.is_forecast else "Typical weather"
-        st.markdown(
-            f"**{heading} for {weather.day:%A, %B} {weather.day.day}**  \n"
-            + tour_weather.summary(weather)
-        )
-        during = tour_weather.window_summary(weather, start, end)
-        if during:
-            st.markdown(during + ".")
-        for tip in tour_weather.advice(weather):
-            st.markdown(f"- {tip}")
-        note = tour_weather.ATTRIBUTION
-        if not weather.is_forecast:
-            note = (
-                f"Forecasts reach {tour_weather.FORECAST_DAYS} days ahead, so this "
-                f"averages {weather.day:%B} {weather.day.day} (give or take "
-                f"{tour_weather.WINDOW_DAYS} days) over the past {weather.years} "
-                f"years. Check the forecast closer to your trip. " + note
-            )
-        st.caption(note)
+    """The big red weather panel: forecast or estimate, alerts, and source."""
+    if weather is not None:
+        st.html(tour_weather.panel_html(weather, date.today(), start, end))
 
 
 # Free CARTO basemap built on OpenStreetMap data; no API key needed.
@@ -1099,7 +1081,9 @@ def show_stop_details(
                     weather, visit.arrival if visit is not None else None
                 )
                 if forecast:
-                    st.caption(forecast)
+                    hour = weather.at(visit.arrival)
+                    stormy = (hour.code or 0) >= 95 or (hour.rain_chance or 0) >= 50
+                    (st.warning if stormy else st.markdown)(f"**{forecast}**")
                 st.markdown("**Why this stop**")
                 reasons = why_picked(
                     row,
@@ -1546,10 +1530,7 @@ with content, st.container(key="planning-panel"):
             ),
         )
         tour_forecast = tour_date_weather(visit_date) if filter_by_visit else None
-        if tour_forecast is not None:
-            prefix = f"{visit_date:%A, %B} {visit_date.day}: " if tour_forecast.is_forecast else ""
-            st.caption(prefix + tour_weather.summary(tour_forecast))
-        elif filter_by_visit:
+        if filter_by_visit and tour_forecast is None:
             st.caption("Weather for this date isn't available right now.")
 
 if active_step == 2:
@@ -1657,6 +1638,7 @@ tour_stops += [
 food_coverage = coverage_message(selected_foods, ranked_by_food, tour_stops)
 if active_step == 1:
     with content:
+        show_weather_panel(tour_forecast, visit_start_time, visit_end_time)
         st.subheader("Restaurant preview")
         st.caption(
             model_explained.score_explainer(
@@ -1804,8 +1786,8 @@ if active_step == 2:
         show_restrooms = st.toggle(
             "Show public restrooms", value=True, key="show_public_restrooms"
         )
-        if tour_forecast is not None and tour_stops:
-            show_weather_card(tour_forecast, visit_start_time, visit_end_time)
+        if tour_stops:
+            show_weather_panel(tour_forecast, visit_start_time, visit_end_time)
         if not pool and not tour_stops:
             st.info("No restaurants match your filters. Select Edit filters to adjust your search.")
         elif not tour_stops:
@@ -1915,6 +1897,7 @@ if active_step == 2:
 if active_step == STOP_DETAILS_STEP:
     with content:
         st.header("3. Stop details")
+        show_weather_panel(tour_forecast, visit_start_time, visit_end_time)
         if not tour_stops:
             st.info(
                 "Your tour has no stops. Select Back to map or Plan your tour "

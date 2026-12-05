@@ -787,3 +787,128 @@
 .stop-food-tag {
     margin-inline-start: 0;
 }
+
+/* Weather panel: red frame, large type, clear forecast-or-estimate badge. */
+.wx-panel {
+    margin: 0.75rem 0 1rem;
+    padding: 1.1rem 1.3rem;
+    border: 2px solid #a62336;
+    border-radius: 0.8rem;
+    background: #fdeeee;
+    color: #302021;
+}
+
+.wx-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 1rem;
+}
+
+.wx-badge {
+    padding: 0.25rem 0.75rem;
+    border-radius: 999px;
+    background: #a62336;
+    color: #fff;
+    font-size: 0.85rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.wx-estimate .wx-badge {
+    border: 2px dashed #a62336;
+    background: #fff;
+    color: #851d2e;
+}
+
+.wx-date {
+    color: #851d2e;
+    font-size: 1.1rem;
+    font-weight: 700;
+}
+
+.wx-main {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 0.6rem;
+}
+
+.wx-icon {
+    font-size: 3.4rem;
+    line-height: 1;
+}
+
+.wx-headline {
+    font-family: Georgia, serif;
+    font-size: 1.9rem;
+    font-weight: 700;
+    line-height: 1.15;
+}
+
+.wx-temps {
+    margin-top: 0.15rem;
+    font-size: 1.5rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.wx-low {
+    margin-left: 0.35rem;
+    color: #6b5554;
+    font-weight: 600;
+}
+
+.wx-details {
+    margin: 0.7rem 0 0;
+    font-size: 1.1rem;
+}
+
+.wx-alerts,
+.wx-panel ul.wx-alerts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.8rem 0 0 !important;
+    padding: 0 !important;
+    list-style: none;
+}
+
+.wx-alert {
+    margin: 0 !important;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.45rem 0.85rem;
+    border-radius: 0.6rem;
+    font-size: 1.1rem;
+    font-weight: 700;
+}
+
+.wx-danger {
+    background: #a62336;
+    color: #fff;
+}
+
+.wx-caution {
+    border: 1px solid #d9a441;
+    background: #fff4d6;
+    color: #5c3d00;
+}
+
+.wx-calm {
+    border: 1px solid #a9cdb2;
+    background: #edf8ef;
+    color: #1f5130;
+}
+
+.wx-note {
+    margin: 0.8rem 0 0;
+    color: #6b5554;
+    font-size: 0.88rem;
+}
+
+.wx-note a {
+    color: #851d2e;
+}
