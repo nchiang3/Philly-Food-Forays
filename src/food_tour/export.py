@@ -18,7 +18,8 @@ from urllib.parse import quote
 from xml.sax.saxutils import escape as xml_escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .hours import WEEKDAYS, format_clock, format_day_hours
+from .custom_stops import day_hours, is_custom
+from .hours import WEEKDAYS, format_clock
 from .multi_food import FOOD_COLUMN, foods_label, stop_foods
 from .route import CUMULATIVE_COLUMN, LEG_COLUMN, WALK_MINUTES_COLUMN
 from .schedule import DEFAULT_MINUTES_PER_STOP, leg_walk_minutes
@@ -26,8 +27,8 @@ from .stop_details import (
     full_address,
     google_maps_place_url,
     planned_visits,
+    row_weekly_hours,
     timing_notes,
-    weekly_hours,
     why_picked,
 )
 
@@ -181,6 +182,12 @@ def build_tour_plan(
     summary.append(
         "Hours and addresses come from the Yelp Open Dataset snapshot, so "
         "check before you go."
+        + (
+            " Stops you added yourself use OpenStreetMap or the address and "
+            "hours you entered."
+            if any(is_custom(row) for row in tour)
+            else ""
+        )
     )
     return TourPlan(
         title=_plan_title(food, tour_foods if multi_food else None),
@@ -232,8 +239,8 @@ def _plan_stop(
         stay_minutes=stay,
         walk_miles=row.get(LEG_COLUMN) if position is not None else None,
         walk_minutes=int(walk_minutes) if walk_minutes is not None else None,
-        day_hours=format_day_hours(row.get(HOURS_KEY), weekday) if weekday else None,
-        week_hours=weekly_hours(row.get(HOURS_KEY)),
+        day_hours=day_hours(row, weekday, HOURS_KEY) if weekday else None,
+        week_hours=row_weekly_hours(row, HOURS_KEY),
         notes=[note.text for note in notes],
         reasons=why_picked(
             row,
