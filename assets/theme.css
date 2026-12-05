@@ -280,6 +280,12 @@
     font-variant-numeric: tabular-nums;
 }
 
+.tour-row-score-none {
+    color: #5a5a5a;
+    background: #efeeec;
+    font-weight: 600;
+}
+
 .tour-row-sr,
 [class*="st-key-tour_btn_"] button [data-testid="stMarkdownContainer"] {
     position: absolute;

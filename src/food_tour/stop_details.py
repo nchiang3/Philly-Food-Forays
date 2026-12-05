@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from .chains import CHAIN_LOCATIONS_COLUMN
+from .custom_stops import SOURCE_COLUMN, hours_unknown, is_custom, week_hours
 from .distance import DISTANCE_COLUMN
 from .hours import WEEKDAYS, _load_hours, format_clock, format_day_hours, open_intervals
 from .schedule import Travel, earliest_visit, route_leg_travel
@@ -68,6 +69,12 @@ def google_maps_place_url(row: dict[str, Any], address: str | None = None) -> st
 def weekly_hours(hours_json: str | None) -> list[tuple[str, str]]:
     """``(weekday, hours)`` for all seven days, "Closed / unavailable" if none."""
     return [(day, format_day_hours(hours_json, day)) for day in WEEKDAYS]
+
+
+def row_weekly_hours(row: dict[str, Any], hours_key: str = "hours_json") -> list[tuple[str, str]]:
+    """Like :func:`weekly_hours` for a tour row, so a stop you added without
+    hours reads "Hours not given" rather than "Open 24 hours"."""
+    return week_hours(row, hours_key)
 
 
 def planned_visits(
@@ -161,8 +168,14 @@ def timing_notes(
     moved later, and waits for an opening. Without a visit window, the notes
     point out missing hours and days the stop is closed.
     """
+    if hours_unknown(row):
+        return _unknown_hours_notes(
+            visit, scheduled=scheduled, start_time=start_time,
+            end_time=end_time, minutes_per_stop=minutes_per_stop,
+        )
     notes: list[TimingNote] = []
     hours_json = row.get(hours_key)
+    source = "per the hours you entered" if is_custom(row) else "per Yelp"
     if restaurant is not None and str(restaurant.get("is_open", "1")) != "1":
         notes.append(
             TimingNote(
@@ -192,7 +205,7 @@ def timing_notes(
             closed = _closed_days(hours_json)
             if closed:
                 notes.append(
-                    TimingNote(INFO, f"Closed on {_join(closed)}, per Yelp.")
+                    TimingNote(INFO, f"Closed on {_join(closed)}, {source}.")
                 )
             notes.append(
                 TimingNote(
@@ -308,6 +321,37 @@ def timing_notes(
     return notes
 
 
+def _unknown_hours_notes(
+    visit: PlannedVisit | None,
+    *,
+    scheduled: bool,
+    start_time: time | None,
+    end_time: time | None,
+    minutes_per_stop: int | None,
+) -> list[TimingNote]:
+    """Notes for a stop you added without opening hours."""
+    planned = start_time is not None and end_time is not None and minutes_per_stop is not None
+    if planned and (not scheduled or visit is None):
+        return [
+            TimingNote(
+                WARNING,
+                f"At {minutes_per_stop} minutes per stop plus walking, there's no "
+                f"time left for it before {format_clock(_minutes(end_time))}. "
+                "It's left off the map. Try fewer minutes per stop, fewer stops, "
+                "or a later end time.",
+            )
+        ]
+    text = "You didn't enter opening hours, so "
+    if planned:
+        text += (
+            f"the plan assumes it's open when you arrive around "
+            f"{format_clock(visit.arrival)}. "
+        )
+    else:
+        text += "the tour isn't checked against them. "
+    return [TimingNote(WARNING, text + "Check its hours before you go.")]
+
+
 def why_picked(
     row: dict[str, Any],
     rank: int,
@@ -326,6 +370,14 @@ def why_picked(
     stops for the same food.
     """
     food = row.get(FOOD_COLUMN) or food
+    if is_custom(row):
+        source = row.get(SOURCE_COLUMN) or "the address you entered"
+        return [
+            f"You added this {food} stop yourself.",
+            "It isn't in the 2022 Yelp data the app ranks, so it has no "
+            "recommendation score or review numbers.",
+            f"Its location comes from {source}.",
+        ]
     if isinstance(total, Mapping):
         total = int(total.get(food, 0))
     multi_food = len({stop.get(FOOD_COLUMN) for stop in tour}) > 1

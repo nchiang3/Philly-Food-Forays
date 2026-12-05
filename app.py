@@ -72,6 +72,16 @@ from food_tour.chains import (  # noqa: E402
     row_chain_key,
     select_close_together_one_per_chain,
 )
+from food_tour.custom_stops import (  # noqa: E402
+    CUSTOM_ID_PREFIX,
+    OSM_SOURCE,
+    TYPED_SOURCE,
+    custom_stop,
+    hours_json as custom_hours_json,
+    is_custom,
+    search_places,
+    with_day_hours,
+)
 from food_tour.food_matching import FOOD_ALIASES  # noqa: E402
 from food_tour.multi_food import (  # noqa: E402
     FOOD_COLUMN,
@@ -132,8 +142,8 @@ from food_tour.stop_details import (  # noqa: E402
     full_address,
     google_maps_place_url,
     planned_visits,
+    row_weekly_hours,
     timing_notes,
-    weekly_hours,
     why_picked,
 )
 from food_tour import export as plan_export  # noqa: E402
@@ -295,7 +305,28 @@ def tour_edits(food: str) -> TourEdits:
 
 def edit_tour(action: str, *args) -> None:
     """Button callback: apply one edit before the app reruns."""
+    if action == "remove" and str(args[0]).startswith(CUSTOM_ID_PREFIX):
+        remove_custom_stop(args[0])
+        return
     getattr(st.session_state["tour_edits"], action)(*args)
+
+
+def custom_stops() -> list[dict]:
+    """Restaurants the person added that aren't in the Yelp data.
+
+    They live apart from the per-food tour edits, so they stay on the tour
+    when the foods or filters change, until the person removes them.
+    """
+    return st.session_state.setdefault("custom_stops", [])
+
+
+def remove_custom_stop(business_id: str) -> None:
+    st.session_state["custom_stops"] = [
+        row for row in custom_stops() if row["business_id"] != business_id
+    ]
+    edits = st.session_state.get("tour_edits")
+    if edits is not None and edits.order is not None and business_id in edits.order:
+        edits.order.remove(business_id)
 
 
 def add_chosen_stop(widget_key: str) -> None:
@@ -349,7 +380,9 @@ def stop_row_html(row: dict, number=None, note: str | None = None) -> str:
     tags = ""
     if multi_food_tour and row.get(FOOD_COLUMN):
         tags += stop_food_tags_html(row)
-    if row.get(ADDED_COLUMN):
+    if is_custom(row):
+        tags += '<span class="tour-row-tag">Added by you · not in Yelp</span>'
+    elif row.get(ADDED_COLUMN):
         tags += '<span class="tour-row-tag">Added by you</span>'
     if note:
         tags += f'<span class="tour-row-tag tour-row-warn">{escape(note)}</span>'
@@ -359,8 +392,21 @@ def stop_row_html(row: dict, number=None, note: str | None = None) -> str:
         f'<div class="tour-row-name"><span class="tour-row-sr">{label}</span>'
         f'{escape(row["name"])}{tags}</div>'
         f'<div class="tour-row-address">{escape(row["address"])}</div></div>'
+        + score_pill_html(row)
+        + "</div>"
+    )
+
+
+def score_pill_html(row: dict) -> str:
+    score = row.get("recommendation score")
+    if score is None:
+        return (
+            '<span class="tour-row-score tour-row-score-none" '
+            'title="Not in the Yelp data, so it has no score">No score</span>'
+        )
+    return (
         f'<span class="tour-row-score" title="Recommendation score out of 100">'
-        f'{row["recommendation score"]:.1f}</span></div>'
+        f"{score:.1f}</span>"
     )
 
 
@@ -401,7 +447,11 @@ def show_restaurant_preview(tour_stops, pool, one_per_chain, edits: TourEdits):
     with alternate_column, st.container(border=True, key="tour-list-alternates"):
         st.markdown("**Alternates** · next best matches")
         if not alternates:
-            st.caption("Every matching restaurant is already on your tour.")
+            st.caption(
+                "Every matching restaurant is already on your tour."
+                if pool
+                else "No Yelp restaurants match your filters."
+            )
         for row in alternates[:5]:
             text_column, button_column = st.columns([6, 1], vertical_alignment="center")
             text_column.html(stop_row_html(row))
@@ -466,6 +516,164 @@ def show_stop_editor(display_rows, order_column, addable, edits: TourEdits) -> N
         )
     show_add_stop_picker(addable, "add_stop_map")
     show_edit_summary(edits, "reset_edits_map")
+
+
+class PlaceSearchUnavailable(Exception):
+    """Raised so a failed place search is not cached."""
+
+
+@st.cache_data(ttl=24 * 60 * 60, show_spinner="Searching OpenStreetMap...")
+def _cached_place_search(query: str) -> list[dict]:
+    matches = search_places(query)
+    if matches is None:
+        raise PlaceSearchUnavailable
+    return [{**vars(match), "label": match.label} for match in matches]
+
+
+def find_places(query: str) -> list[dict] | None:
+    """OpenStreetMap places in Philadelphia, cached a day; None if unreachable."""
+    query = " ".join(query.split())
+    if not query:
+        return []
+    try:
+        return _cached_place_search(query.lower())
+    except PlaceSearchUnavailable:
+        return None
+
+
+CUSTOM_FORM_KEYS = (
+    "custom_query", "custom_name", "custom_address", "custom_add_hours",
+    "custom_closed", "custom_pick",
+)
+
+
+def show_custom_stop_adder(foods: list[str]) -> None:
+    """Find a restaurant that isn't in the Yelp data and add it to the tour."""
+    if st.session_state.pop("custom_clear_form", False):
+        for key in CUSTOM_FORM_KEYS:
+            st.session_state.pop(key, None)
+        st.session_state.pop("custom_results", None)
+    added = st.session_state.pop("custom_added", None)
+    if added:
+        st.success(f"Added {added} to your tour. It's on the map and in every later step.")
+    with st.expander(
+        "Add a restaurant that isn't in Yelp",
+        icon=":material/add_location_alt:",
+        expanded=bool(st.session_state.get("custom_results")),
+    ):
+        st.caption(
+            "The Yelp data is from early 2022, so newer spots are missing. Find "
+            "one on OpenStreetMap, or type its address. It joins your tour without "
+            "a score or reviews."
+        )
+        mode = st.radio(
+            "Find it by", ["Name", "Address"], horizontal=True, key="custom_mode"
+        )
+        match = None
+        name = address = ""
+        if mode == "Name":
+            query_column, button_column = st.columns([4, 1], vertical_alignment="bottom")
+            query = query_column.text_input(
+                "Restaurant name", key="custom_query", placeholder="For example, Down North Pizza"
+            )
+            if button_column.button(
+                "Search", key="custom_search", icon=":material/search:", width="stretch"
+            ):
+                st.session_state["custom_results"] = (query, find_places(query))
+                st.session_state.pop("custom_pick", None)
+            searched, results = st.session_state.get("custom_results") or ("", [])
+            if searched and results is None:
+                st.warning(
+                    "OpenStreetMap search isn't responding right now. Try again in "
+                    "a minute, or find the place by its address."
+                )
+            elif searched and not results:
+                st.info(
+                    f"No places in Philadelphia match “{searched}”. Try fewer words, "
+                    "or find the place by its address."
+                )
+            elif results:
+                pick = st.radio(
+                    "Pick the right place",
+                    list(range(len(results))),
+                    format_func=lambda index: results[index]["label"],
+                    key="custom_pick",
+                )
+                match = results[pick]
+                name = match["name"]
+                address = match["address"]
+                if not name:
+                    name = st.text_input("Name for this stop", key="custom_name")
+        else:
+            name = st.text_input("Restaurant name", key="custom_name")
+            address = st.text_input(
+                "Street address in Philadelphia",
+                key="custom_address",
+                placeholder="For example, 3850 Lancaster Ave",
+            )
+
+        food = foods[0]
+        hours_column = st.container()
+        if len(foods) > 1:
+            food_column, hours_column = st.columns(2, vertical_alignment="bottom")
+            food = food_column.selectbox(
+                "Which of your foods is it for?", foods, key="custom_food"
+            )
+        add_hours = hours_column.toggle(
+            "Add opening hours (optional)",
+            key="custom_add_hours",
+            help=(
+                "Without hours, the plan assumes it's open whenever you arrive, "
+                "and reminds you to check."
+            ),
+        )
+        if match and match.get("opening_hours"):
+            st.caption(f"OpenStreetMap lists these hours: {match['opening_hours']}")
+        hours = None
+        if add_hours:
+            opens_column, closes_column, closed_column = st.columns([1, 1, 2])
+            opens = opens_column.selectbox(
+                "Opens", VISIT_TIMES, index=VISIT_TIMES.index(time(11, 0)),
+                format_func=format_visit_time, key="custom_opens",
+            )
+            closes = closes_column.selectbox(
+                "Closes", VISIT_TIMES, index=VISIT_TIMES.index(time(21, 0)),
+                format_func=format_visit_time, key="custom_closes",
+                help="12:00 AM is midnight. A time before opening means after midnight.",
+            )
+            closed = closed_column.multiselect("Closed on", WEEKDAYS, key="custom_closed")
+            hours = custom_hours_json(opens, closes, closed)
+
+        ready_to_add = bool(name.strip()) and (match is not None or bool(address.strip()))
+        if not st.button(
+            "Add to my tour",
+            key="custom_add",
+            type="primary",
+            icon=":material/add:",
+            disabled=not ready_to_add,
+        ):
+            return
+        if match is not None:
+            latitude, longitude, source = match["latitude"], match["longitude"], OSM_SOURCE
+        else:
+            found = find_places(address)
+            if found is None:
+                st.warning("OpenStreetMap isn't responding right now, so the address can't be placed on the map. Try again in a minute.")
+                return
+            if not found:
+                st.warning(
+                    "That address wasn't found in Philadelphia. Check the spelling, "
+                    "or leave out the unit or suite number."
+                )
+                return
+            latitude, longitude, source = found[0]["latitude"], found[0]["longitude"], TYPED_SOURCE
+        row = custom_stop(name, address, latitude, longitude, food, hours, source)
+        stops = custom_stops()
+        if all(stop["business_id"] != row["business_id"] for stop in stops):
+            stops.append(row)
+        st.session_state["custom_added"] = row["name"]
+        st.session_state["custom_clear_form"] = True
+        st.rerun()
 
 
 # Free CARTO basemap built on OpenStreetMap data; no API key needed.
@@ -784,7 +992,8 @@ def show_stop_details(
     missing_highlights = [
         row
         for row in tour
-        if row["business_id"] not in compact_highlights.get(row_food(row, food), {})
+        if not is_custom(row)
+        and row["business_id"] not in compact_highlights.get(row_food(row, food), {})
     ]
     if missing_highlights:
         if review_file is None:
@@ -822,7 +1031,7 @@ def show_stop_details(
                 st.link_button("Open in Google Maps", google_maps_place_url(row, address))
                 hours_lines = [
                     f"**{day}: {hours}**" if day == weekday else f"{day}: {hours}"
-                    for day, hours in weekly_hours(row.get(HOURS_JSON_COLUMN))
+                    for day, hours in row_weekly_hours(row)
                 ]
                 st.markdown("**Hours**  \n" + "  \n".join(hours_lines))
             with why_column:
@@ -1108,7 +1317,8 @@ with content, st.container(key="instructions-panel"):
     st.markdown(
         "1. **Plan your tour.** Pick a Philly food, or turn on **Select multiple** to mix several, "
         "and set your visit, distance, and stop preferences, "
-        "then remove picks or add alternates to make the tour your own.\n"
+        "then remove picks or add alternates to make the tour your own. "
+        "A newer spot that's missing from the 2022 Yelp data? Add it yourself.\n"
         "2. **Preview the map.** Explore the walking route, reorder, remove, or add stops, "
         "and return to the planner to adjust it. Every later step follows your edits.\n"
         "3. **Stop details.** See each numbered stop's address, hours, why it was picked, "
@@ -1357,6 +1567,12 @@ rank_by_id = food_ranks(pool)
 total_matches = food_counts(pool) if multi_food_tour else len(pool)
 edits = tour_edits(edits_key(selected_foods))
 tour_stops = apply_edits(filtered[:max_stops], pool, edits)
+# Restaurants the person added that aren't in the Yelp data. They skip the
+# filters, since the person chose them on purpose.
+tour_stops += [
+    with_day_hours(row, visit_day if filter_by_visit else None)
+    for row in custom_stops()
+]
 food_coverage = coverage_message(selected_foods, ranked_by_food, tour_stops)
 if active_step == 1:
     with content:
@@ -1391,10 +1607,12 @@ if active_step == 1:
             st.warning(food_coverage)
         if not selected_foods:
             st.info("Choose at least one food to see matching restaurants.")
-        elif pool:
+        elif pool or tour_stops:
             show_restaurant_preview(tour_stops, pool, one_per_chain, edits)
         else:
             st.info("No restaurants match your filters.")
+        if selected_foods:
+            show_custom_stop_adder(selected_foods)
 
 route_rows = []
 skipped = []
@@ -1505,7 +1723,7 @@ if active_step == 2:
         show_restrooms = st.toggle(
             "Show public restrooms", value=True, key="show_public_restrooms"
         )
-        if not pool:
+        if not pool and not tour_stops:
             st.info("No restaurants match your filters. Select Edit filters to adjust your search.")
         elif not tour_stops:
             st.info("Your tour has no stops. Add one below, or reset to the suggested stops.")
@@ -1602,7 +1820,7 @@ if active_step == 2:
                     "The Google Maps link still gives turn-by-turn walking "
                     "directions."
                 )
-        if pool:
+        if pool or tour_stops:
             with st.container(border=True, key="tour-list-editor"):
                 show_stop_editor(
                     route_rows + skipped,
