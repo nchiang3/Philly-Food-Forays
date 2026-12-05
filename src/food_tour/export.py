@@ -18,6 +18,7 @@ from urllib.parse import quote
 from xml.sax.saxutils import escape as xml_escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from . import care_notes
 from .custom_stops import day_hours, is_custom
 from .hours import WEEKDAYS, format_clock
 from .weather import DayWeather, advice, stop_weather, summary as weather_summary, window_summary
@@ -199,6 +200,7 @@ def build_tour_plan(
             else ""
         )
     )
+    summary.append(care_notes.plain_note())
     return TourPlan(
         title=_plan_title(food, tour_foods if multi_food else None),
         summary=summary,
@@ -376,6 +378,16 @@ def mailto_url(plan: TourPlan, to: str = "", max_length: int = MAILTO_MAX_LENGTH
         url = build(plan_text(plan, detail=detail))
         if len(url) <= max_length:
             return url
+    # Keep the check-before-you-go note, in its shorter form, when space is tight.
+    plan = TourPlan(
+        plan.title,
+        [care_notes.short_note() if line == care_notes.plain_note() else line for line in plan.summary],
+        plan.stops, plan.directions_urls, plan.weekday, plan.timed,
+    )
+    for detail in (1, 0):
+        url = build(plan_text(plan, detail=detail))
+        if len(url) <= max_length:
+            return url
     stops = list(plan.stops)
     while stops:
         stops.pop()
@@ -469,7 +481,7 @@ def plan_ics(plan: TourPlan, visit_date: date, now: datetime | None = None) -> b
         ]
         description += stop.notes
         description += ["", "Why this stop:"] + [f"- {r}" for r in stop.reasons]
-        description += ["", f"Map: {stop.maps_url}"]
+        description += ["", f"Map: {stop.maps_url}", "", care_notes.plain_note()]
         uid_source = f"{plan.title}|{visit_date}|{stop.number}|{stop.name}"
         uid = hashlib.sha1(uid_source.encode("utf-8")).hexdigest()
         lines += [
